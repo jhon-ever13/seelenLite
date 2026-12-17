@@ -1,0 +1,727 @@
+<Window x:Class="SeelenLite.Views.QuickFlyoutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Panel rápido"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Width="346"
+        SizeToContent="Height">
+
+    <Window.Resources>
+        <LinearGradientBrush x:Key="GlassSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#F0161C2B" Offset="0"/>
+            <GradientStop Color="#EA121722" Offset="0.45"/>
+            <GradientStop Color="#EE0E131D" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="GlassRimBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#52FFFFFF" Offset="0"/>
+            <GradientStop Color="#28FFFFFF" Offset="0.28"/>
+            <GradientStop Color="#18FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="TopSheenBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#00FFFFFF" Offset="0"/>
+            <GradientStop Color="#42FFFFFF" Offset="0.5"/>
+            <GradientStop Color="#00FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="DividerBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#00FFFFFF" Offset="0"/>
+            <GradientStop Color="#28FFFFFF" Offset="0.18"/>
+            <GradientStop Color="#28FFFFFF" Offset="0.82"/>
+            <GradientStop Color="#00FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+
+        <!-- Slim Dark Glass ScrollBar -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="5"/>
+            <Setter Property="MinWidth" Value="5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" Margin="2,2,0,2">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border CornerRadius="2.5" Background="#48FFFFFF"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Inner Glass Card -->
+        <Style x:Key="InnerCard" TargetType="Border">
+            <Setter Property="Background" Value="#6E161C2A"/>
+            <Setter Property="BorderBrush" Value="#24FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="13"/>
+            <Setter Property="Padding" Value="11,9"/>
+        </Style>
+
+        <!-- Selectable List Row -->
+        <Style x:Key="SelectableRow" TargetType="Border">
+            <Setter Property="Background" Value="#7A1B2334"/>
+            <Setter Property="BorderBrush" Value="#24FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#C42B3852"/>
+                    <Setter Property="BorderBrush" Value="#5CFFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Active Selectable List Row -->
+        <Style x:Key="ActiveSelectableRow" TargetType="Border" BasedOn="{StaticResource SelectableRow}">
+            <Setter Property="Background" Value="#B42B3E62"/>
+            <Setter Property="BorderBrush" Value="#7889B4FA"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#CE354D78"/>
+                    <Setter Property="BorderBrush" Value="#A889B4FA"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Passive Info Row (Non-clickable device card) -->
+        <Style x:Key="DeviceRow" TargetType="Border">
+            <Setter Property="Background" Value="#74192030"/>
+            <Setter Property="BorderBrush" Value="#22FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+
+        <!-- Action / Footer Button -->
+        <Style x:Key="FooterActionBtn" TargetType="Border">
+            <Setter Property="Background" Value="#821D2638"/>
+            <Setter Property="BorderBrush" Value="#2CFFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#CC2D3C57"/>
+                    <Setter Property="BorderBrush" Value="#60FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Primary Highlighted Action Row (e.g. Win+N) -->
+        <Style x:Key="PrimaryActionRow" TargetType="Border" BasedOn="{StaticResource SelectableRow}">
+            <Setter Property="Background" Value="#3689DCEB"/>
+            <Setter Property="BorderBrush" Value="#6889DCEB"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#5289DCEB"/>
+                    <Setter Property="BorderBrush" Value="#A589DCEB"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Power Quick Action Tile -->
+        <Style x:Key="PowerTileBtn" TargetType="Border">
+            <Setter Property="Background" Value="#7E1B2334"/>
+            <Setter Property="BorderBrush" Value="#28FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="4,9"/>
+            <Setter Property="Margin" Value="3,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#CC2C3A54"/>
+                    <Setter Property="BorderBrush" Value="#62FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Volume Mute Icon Button -->
+        <Style x:Key="SmallIconBtn" TargetType="Border">
+            <Setter Property="Background" Value="#8A20293B"/>
+            <Setter Property="BorderBrush" Value="#2AFFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Width" Value="34"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#CE303F5B"/>
+                    <Setter Property="BorderBrush" Value="#5CFFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="MutedIconBtn" TargetType="Border" BasedOn="{StaticResource SmallIconBtn}">
+            <Setter Property="Background" Value="#40F38BA8"/>
+            <Setter Property="BorderBrush" Value="#80F38BA8"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#5CF38BA8"/>
+                    <Setter Property="BorderBrush" Value="#B0F38BA8"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Volume Preset Chip -->
+        <Style x:Key="PresetChip" TargetType="Border">
+            <Setter Property="Background" Value="#701B2334"/>
+            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="2.5,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#C02E3D59"/>
+                    <Setter Property="BorderBrush" Value="#62FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ActivePresetChip" TargetType="Border" BasedOn="{StaticResource PresetChip}">
+            <Setter Property="Background" Value="#3E89B4FA"/>
+            <Setter Property="BorderBrush" Value="#8A89B4FA"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#5889B4FA"/>
+                    <Setter Property="BorderBrush" Value="#B489B4FA"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Elevated macOS Frosted Pill Slider -->
+        <Style x:Key="MacSlider" TargetType="Slider">
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center" Height="22">
+                            <Border Height="18" CornerRadius="9" Background="#750B0F18" BorderBrush="#28FFFFFF" BorderThickness="1"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="18" CornerRadius="9,2,2,9">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                            <GradientStop Color="#CC74A8F8" Offset="0"/>
+                                                            <GradientStop Color="#E6B4BEFE" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Opacity="0"/>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="16" Height="18" Cursor="Hand">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="ThumbCap" CornerRadius="8" Background="#F4F7FC" BorderBrush="#55000000" BorderThickness="1"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbCap" Property="Background" Value="#FFFFFF"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sleek Rounded Battery ProgressBar -->
+        <Style x:Key="BatteryProgressStyle" TargetType="ProgressBar">
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="Minimum" Value="0"/>
+            <Setter Property="Maximum" Value="100"/>
+            <Setter Property="Foreground" Value="#94E2D5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid>
+                            <Border x:Name="PART_Track"
+                                    CornerRadius="4"
+                                    Background="#750B0F18"
+                                    BorderBrush="#24FFFFFF"
+                                    BorderThickness="1"/>
+                            <Border x:Name="PART_Indicator"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="4"
+                                    Background="{TemplateBinding Foreground}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Network Stat Mini Card -->
+        <Style x:Key="MetricBox" TargetType="Border">
+            <Setter Property="Background" Value="#52101520"/>
+            <Setter Property="BorderBrush" Value="#1EFFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="9,7"/>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="RootCard"
+            Background="{StaticResource GlassSurfaceBrush}"
+            BorderBrush="{StaticResource GlassRimBrush}"
+            BorderThickness="1"
+            CornerRadius="16"
+            Margin="10,4,10,14"
+            SnapsToDevicePixels="True">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="CardTransform" Y="0"/>
+        </Border.RenderTransform>
+        <Border.Effect>
+            <DropShadowEffect Color="#000000" Direction="270" BlurRadius="24" ShadowDepth="6" Opacity="0.62"/>
+        </Border.Effect>
+
+        <Grid>
+            <!-- Top specular highlight hairline -->
+            <Border Height="1"
+                    Background="{StaticResource TopSheenBrush}"
+                    VerticalAlignment="Top"
+                    Margin="20,0,20,0"
+                    IsHitTestVisible="False"/>
+
+            <StackPanel Margin="14,13,14,13">
+                <!-- Shared Luxury Flyout Header -->
+                <Grid Margin="1,0,1,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border x:Name="HeaderIconBadge"
+                            Width="28" Height="28"
+                            CornerRadius="9"
+                            Background="#2CFAB387"
+                            BorderBrush="#48FAB387"
+                            BorderThickness="1"
+                            Margin="0,0,9,0"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="HeaderIcon"
+                                   Text="&#xE765;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="13.5"
+                                   Foreground="#FAB387"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+
+                    <TextBlock x:Name="HeaderTitle"
+                               Grid.Column="1"
+                               Text="Panel rápido"
+                               FontFamily="Segoe UI Semibold"
+                               FontSize="13.5"
+                               Foreground="#F4F7FC"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+
+                    <Border x:Name="HeaderBadge"
+                            Grid.Column="2"
+                            Background="#551E273B"
+                            BorderBrush="#2CFFFFFF"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="8,2.5"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="HeaderBadgeText"
+                                   Text="ESP"
+                                   FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold"
+                                   FontWeight="SemiBold"
+                                   FontSize="10.5"
+                                   Foreground="#CBD7EE"/>
+                    </Border>
+                </Grid>
+
+                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,11"/>
+
+                <!-- ========================================================= -->
+                <!-- 1. KEYBOARD LAYOUTS PANEL                                  -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelKeyboard" Visibility="Collapsed">
+                    <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="KeyboardListPanel"/>
+                    </ScrollViewer>
+
+                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,6,0,10"/>
+
+                    <Border Style="{StaticResource FooterActionBtn}" MouseLeftButtonUp="OpenLanguageSettings_Click" ToolTip="Abrir configuración de idioma de Windows">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#FAB387" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="Configuración de idioma" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- 2. BLUETOOTH DEVICES PANEL                                 -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelBluetooth" Visibility="Collapsed">
+                    <ScrollViewer x:Name="BluetoothScroll" MaxHeight="215" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="BluetoothListPanel"/>
+                    </ScrollViewer>
+
+                    <Border x:Name="BluetoothEmptyState" Style="{StaticResource InnerCard}" Visibility="Collapsed" Padding="14,18" Margin="0,0,0,4">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Width="38" Height="38" CornerRadius="19" Background="#24F38BA8" BorderBrush="#40F38BA8" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                <TextBlock Text="&#xE702;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" Foreground="#F38BA8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Sin dispositivos emparejados" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#E4EBF7" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Agrega audífonos, teclados o controles desde Ajustes." FontFamily="Segoe UI" FontSize="11" Foreground="#8B9AB6" TextWrapping="Wrap" TextAlignment="Center" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,6,0,10"/>
+
+                    <Border Style="{StaticResource FooterActionBtn}" Margin="0,0,0,6" MouseLeftButtonUp="OpenBluetoothSettings_Click" ToolTip="Agregar un nuevo dispositivo Bluetooth">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5" Foreground="#F38BA8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="Agregar dispositivo" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource FooterActionBtn}" MouseLeftButtonUp="OpenBluetoothSettings_Click" ToolTip="Abrir ajustes de Bluetooth">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5" Foreground="#B8C5DF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="Ajustes de Bluetooth" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- 3. NETWORK / WI-FI PANEL                                   -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelNetwork" Visibility="Collapsed">
+                    <Border Style="{StaticResource InnerCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="NetHeroBadge" Width="36" Height="36" CornerRadius="11" Background="#2C89B4FA" BorderBrush="#4E89B4FA" BorderThickness="1" Margin="0,0,10,0">
+                                    <TextBlock x:Name="NetHeroIcon" Text="&#xE701;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="#89B4FA" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="NetAdapterNameText" Text="Wi-Fi" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F4F7FC" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="NetDescriptionText" Text="Adaptador inalámbrico" FontFamily="Segoe UI" FontSize="11" Foreground="#8F9EBA" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <UniformGrid Columns="2" Margin="0,0,0,6">
+                                <Border Style="{StaticResource MetricBox}" Margin="0,0,3,0">
+                                    <StackPanel>
+                                        <TextBlock Text="TIPO" FontFamily="Segoe UI Semibold" FontSize="9.5" Foreground="#7A89A8"/>
+                                        <TextBlock x:Name="NetTypeText" Text="Wi-Fi" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#E8EFFB" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource MetricBox}" Margin="3,0,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="VELOCIDAD" FontFamily="Segoe UI Semibold" FontSize="9.5" Foreground="#7A89A8"/>
+                                        <TextBlock x:Name="NetSpeedText" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="12" Foreground="#94E2D5" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+
+                            <Border Style="{StaticResource MetricBox}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="IPv4" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#7A89A8" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="NetIpv4Text" Grid.Column="1" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="12" Foreground="#CBD7EE" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,11,0,10"/>
+
+                    <UniformGrid Columns="2" Margin="-3,0,-3,0">
+                        <Border Style="{StaticResource FooterActionBtn}" Padding="6,0" Margin="3,0" MouseLeftButtonUp="OpenAvailableNetworks_Click" ToolTip="Ver redes Wi-Fi disponibles">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE701;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#89B4FA" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="Redes disponibles" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource FooterActionBtn}" Padding="6,0" Margin="3,0" MouseLeftButtonUp="OpenNetworkSettings_Click" ToolTip="Abrir ajustes de red">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#B8C5DF" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="Ajustes de red" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+                </StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- 4. VOLUME / AUDIO PANEL                                    -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelVolume" Visibility="Collapsed">
+                    <!-- Speaker Section -->
+                    <Grid Margin="2,0,2,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="VolSpeakerLabel" Text="Altavoces" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#DCE4F4" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="VolSpeakerPctText" Grid.Column="1" Text="50%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11.5" Foreground="#B4BEFE" Margin="8,0,0,0"/>
+                    </Grid>
+
+                    <Border Style="{StaticResource InnerCard}" Padding="9,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="VolSpeakerMuteBtn" Style="{StaticResource SmallIconBtn}" Margin="0,0,10,0" MouseLeftButtonUp="VolSpeakerMute_Click" ToolTip="Silenciar / activar altavoces">
+                                <TextBlock x:Name="VolSpeakerMuteIcon" Text="&#xE767;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#B4BEFE" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Slider x:Name="VolSpeakerSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50" Style="{StaticResource MacSlider}" ValueChanged="VolSpeakerSlider_ValueChanged"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Quick Preset Chips -->
+                    <UniformGrid Columns="5" Margin="-2.5,7,-2.5,0">
+                        <Border x:Name="Preset0Btn" Style="{StaticResource PresetChip}" Tag="0" MouseLeftButtonUp="VolumePreset_Click">
+                            <TextBlock Text="0%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11" Foreground="#DCE4F4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="Preset25Btn" Style="{StaticResource PresetChip}" Tag="25" MouseLeftButtonUp="VolumePreset_Click">
+                            <TextBlock Text="25%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11" Foreground="#DCE4F4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="Preset50Btn" Style="{StaticResource PresetChip}" Tag="50" MouseLeftButtonUp="VolumePreset_Click">
+                            <TextBlock Text="50%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11" Foreground="#DCE4F4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="Preset75Btn" Style="{StaticResource PresetChip}" Tag="75" MouseLeftButtonUp="VolumePreset_Click">
+                            <TextBlock Text="75%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11" Foreground="#DCE4F4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="Preset100Btn" Style="{StaticResource PresetChip}" Tag="100" MouseLeftButtonUp="VolumePreset_Click">
+                            <TextBlock Text="100%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11" Foreground="#DCE4F4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </UniformGrid>
+
+                    <!-- Microphone Section -->
+                    <Grid Margin="2,12,2,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="VolMicLabel" Text="Micrófono" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#DCE4F4" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="VolMicPctText" Grid.Column="1" Text="50%" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="11.5" Foreground="#89DCEB" Margin="8,0,0,0"/>
+                    </Grid>
+
+                    <Border Style="{StaticResource InnerCard}" Padding="9,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="VolMicMuteBtn" Style="{StaticResource SmallIconBtn}" Margin="0,0,10,0" MouseLeftButtonUp="VolMicMute_Click" ToolTip="Silenciar / activar micrófono">
+                                <TextBlock x:Name="VolMicMuteIcon" Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Slider x:Name="VolMicSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50" Style="{StaticResource MacSlider}" ValueChanged="VolMicSlider_ValueChanged"/>
+                        </Grid>
+                    </Border>
+
+                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,12,0,10"/>
+
+                    <Border Style="{StaticResource FooterActionBtn}" MouseLeftButtonUp="OpenSoundMixer_Click" ToolTip="Abrir mezclador de volumen de Windows">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE9E9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#B4BEFE" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="Mezclador de sonido" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- 5. POWER / BATTERY PANEL                                   -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelPower" Visibility="Collapsed">
+                    <Border Style="{StaticResource InnerCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="34" CornerRadius="10" Background="#2894E2D5" BorderBrush="#4894E2D5" BorderThickness="1" Margin="0,0,10,0">
+                                    <TextBlock x:Name="PowerHeroIcon" Text="&#xE83E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="#94E2D5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="PowerHeadlineText" Text="Corriente alterna" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F4F7FC"/>
+                                    <TextBlock x:Name="PowerRemainingText" Text="Alimentación directa" FontFamily="Segoe UI" FontSize="11" Foreground="#8F9EBA" Margin="0,1,0,0"/>
+                                </StackPanel>
+                                <TextBlock x:Name="PowerBigPctText" Grid.Column="2" Text="CA" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontWeight="SemiBold" FontSize="17" Foreground="#94E2D5" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            </Grid>
+
+                            <ProgressBar x:Name="PowerProgressBar" Style="{StaticResource BatteryProgressStyle}" Value="100"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Power Plans -->
+                    <TextBlock Text="Plan de energía" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#A2B0CA" Margin="2,11,0,6"/>
+                    <StackPanel x:Name="PowerPlansPanel"/>
+
+                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,6,0,10"/>
+
+                    <!-- Bottom Quick Power Actions -->
+                    <UniformGrid Columns="4" Margin="-3,0,-3,0">
+                        <Border Style="{StaticResource PowerTileBtn}" MouseLeftButtonUp="PowerLock_Click" ToolTip="Bloquear sesión">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#89B4FA" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                <TextBlock Text="Bloquear" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#E4EBF7" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PowerTileBtn}" MouseLeftButtonUp="PowerSleep_Click" ToolTip="Suspender equipo">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#CBA6F7" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                <TextBlock Text="Suspender" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#E4EBF7" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PowerTileBtn}" MouseLeftButtonUp="PowerRestart_Click" ToolTip="Reiniciar equipo">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE777;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#FAB387" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                <TextBlock Text="Reiniciar" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#E4EBF7" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PowerTileBtn}" MouseLeftButtonUp="PowerShutdown_Click" ToolTip="Apagar equipo">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE7E8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#F38BA8" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                <TextBlock Text="Apagar" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#E4EBF7" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+                </StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- 6. NOTIFICATIONS PANEL                                     -->
+                <!-- ========================================================= -->
+                <StackPanel x:Name="PanelNotifications" Visibility="Collapsed">
+                    <Border Style="{StaticResource InnerCard}" Margin="0,0,0,9">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="36" Height="36" CornerRadius="11" Background="#2A89DCEB" BorderBrush="#4C89DCEB" BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Centro de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#F4F7FC"/>
+                                <TextBlock Text="Abre las alertas del sistema o gestiona el modo de concentración." FontFamily="Segoe UI" FontSize="11" Foreground="#8F9EBA" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Win+N Primary Action -->
+                    <Border Style="{StaticResource PrimaryActionRow}" MouseLeftButtonUp="OpenNotificationCenter_Click" ToolTip="Abrir el Centro de notificaciones nativo de Windows">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#89DCEB" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                            <TextBlock Grid.Column="1" Text="Abrir Centro de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#F4F7FC" VerticalAlignment="Center"/>
+                            <Border Grid.Column="2" Background="#480E1420" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="6" Padding="6,2">
+                                <TextBlock Text="Win+N" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="10" Foreground="#B9ECFA"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- Do Not Disturb / Focus -->
+                    <Border Style="{StaticResource SelectableRow}" MouseLeftButtonUp="OpenFocusSettings_Click" ToolTip="Configurar No molestar y Concentración">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#CBA6F7" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                            <TextBlock Grid.Column="1" Text="No molestar / Concentración" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Notification Settings -->
+                    <Border Style="{StaticResource SelectableRow}" Margin="0" MouseLeftButtonUp="OpenNotificationSettings_Click" ToolTip="Abrir configuración de notificaciones de Windows">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#B8C5DF" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                            <TextBlock Grid.Column="1" Text="Ajustes de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

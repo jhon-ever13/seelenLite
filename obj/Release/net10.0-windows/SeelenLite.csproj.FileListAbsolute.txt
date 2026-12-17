@@ -1,0 +1,35 @@
+D:\Seelen jh\obj\Release\net10.0-windows\Views\ControlCenterWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\DockWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\SettingsWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\TopBarWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\App.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\ControlCenterWindow.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\Views\DockWindow.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\Views\SettingsWindow.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\Views\TopBarWindow.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\App.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite_MarkupCompile.cache
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.g.resources
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.GeneratedMSBuildEditorConfig.editorconfig
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.AssemblyInfoInputs.cache
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.AssemblyInfo.cs
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.csproj.CoreCompileInputs.cache
+D:\Seelen jh\bin\Release\net10.0-windows\SeelenLite.exe
+D:\Seelen jh\bin\Release\net10.0-windows\SeelenLite.deps.json
+D:\Seelen jh\bin\Release\net10.0-windows\SeelenLite.runtimeconfig.json
+D:\Seelen jh\bin\Release\net10.0-windows\SeelenLite.dll
+D:\Seelen jh\bin\Release\net10.0-windows\SeelenLite.pdb
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.dll
+D:\Seelen jh\obj\Release\net10.0-windows\refint\SeelenLite.dll
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.pdb
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.genruntimeconfig.cache
+D:\Seelen jh\obj\Release\net10.0-windows\ref\SeelenLite.dll
+D:\Seelen jh\obj\Release\net10.0-windows\Views\CalendarPopupWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\CalendarPopupWindow.g.cs
+D:\Seelen jh\obj\Release\net10.0-windows\Views\QuickFlyoutWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\Views\QuickFlyoutWindow.g.cs
+C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.exe
+C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.deps.json
+C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.runtimeconfig.json
+C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.dll
+C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.pdb

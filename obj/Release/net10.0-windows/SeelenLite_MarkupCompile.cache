@@ -1,0 +1,20 @@
+﻿SeelenLite
+
+
+winexe
+C#
+.cs
+D:\Seelen jh\obj\Release\net10.0-windows\
+SeelenLite
+none
+false
+TRACE;RELEASE;NET;NET10_0;NETCOREAPP;WINDOWS;WINDOWS7_0;NET5_0_OR_GREATER;NET6_0_OR_GREATER;NET7_0_OR_GREATER;NET8_0_OR_GREATER;NET9_0_OR_GREATER;NET10_0_OR_GREATER;NETCOREAPP3_0_OR_GREATER;NETCOREAPP3_1_OR_GREATER;WINDOWS7_0_OR_GREATER
+D:\Seelen jh\App.xaml
+61957813369
+
+141737466548
+214-1175049056
+Views\CalendarPopupWindow.xaml;Views\ControlCenterWindow.xaml;Views\DockWindow.xaml;Views\QuickFlyoutWindow.xaml;Views\SettingsWindow.xaml;Views\TopBarWindow.xaml;
+
+False
+

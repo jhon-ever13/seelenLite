@@ -1,0 +1,94 @@
+<Window x:Class="SeelenLite.Views.DockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SeelenLite Dock"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        Height="138">
+
+    <Window.Resources>
+        <LinearGradientBrush x:Key="DockSpecularBorder" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#62FFFFFF" Offset="0"/>
+            <GradientStop Color="#2AFFFFFF" Offset="0.32"/>
+            <GradientStop Color="#1AFFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="DockTopSheen" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#00FFFFFF" Offset="0"/>
+            <GradientStop Color="#42FFFFFF" Offset="0.22"/>
+            <GradientStop Color="#42FFFFFF" Offset="0.78"/>
+            <GradientStop Color="#00FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="HoverPillBg" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#F2171D2B" Offset="0"/>
+            <GradientStop Color="#EA101520" Offset="1"/>
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="HoverPillBorder" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#56FFFFFF" Offset="0"/>
+            <GradientStop Color="#20FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+    </Window.Resources>
+
+    <Grid ClipToBounds="True">
+        <Grid VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="18,0,18,12">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="DockSlideTransform" Y="0"/>
+            </Grid.RenderTransform>
+
+            <!-- Floating Glass Tooltip Pill above hovered icon -->
+            <Border x:Name="HoverLabelBorder"
+                    Visibility="Collapsed"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Left"
+                    Margin="0,-36,0,0"
+                    Background="{StaticResource HoverPillBg}"
+                    BorderBrush="{StaticResource HoverPillBorder}"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="11,4.5"
+                    IsHitTestVisible="False">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.5"/>
+                </Border.Effect>
+                <TextBlock x:Name="HoverLabelText" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F4F7FC"/>
+            </Border>
+
+            <!-- Main macOS Frosted Glass Dock Pill -->
+            <Border x:Name="DockContainer"
+                    Background="#C8151B28"
+                    BorderBrush="{StaticResource DockSpecularBorder}"
+                    BorderThickness="1"
+                    CornerRadius="22"
+                    MouseMove="DockContainer_MouseMove"
+                    MouseLeave="DockContainer_MouseLeave"
+                    MouseRightButtonUp="DockContainer_RightClick">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="4" Opacity="0.52"/>
+                </Border.Effect>
+
+                <Grid>
+                    <!-- Subtle top specular highlight sheen -->
+                    <Border Height="1"
+                            VerticalAlignment="Top"
+                            Margin="20,0,20,0"
+                            Background="{StaticResource DockTopSheen}"
+                            IsHitTestVisible="False"/>
+
+                    <StackPanel x:Name="DockItemsPanel"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Bottom"
+                                HorizontalAlignment="Center"
+                                Margin="12,7,12,6"/>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
