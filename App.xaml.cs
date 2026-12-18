@@ -1,7 +1,9 @@
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using SeelenLite.Models;
 using SeelenLite.Native;
 using SeelenLite.Services;
@@ -27,7 +29,7 @@ public partial class App : Application
     private int _originalTaskbarState;
     private bool _taskbarStateModified;
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
@@ -50,8 +52,21 @@ public partial class App : Application
         };
         SessionEnding += (_, _) => RestoreSystemState();
 
+        bool isWindowsBoot = e.Args.Any(a => a.Equals("--startup", StringComparison.OrdinalIgnoreCase));
+
         try
         {
+            // During Windows boot, Explorer's Shell_TrayWnd may not exist yet.
+            // Wait safely until the desktop shell is ready before hiding taskbar / registering AppBar.
+            if (isWindowsBoot || !Win32.IsShellReady())
+            {
+                for (int i = 0; i < 40 && !Win32.IsShellReady(); i++)
+                    await Task.Delay(400);
+
+                if (isWindowsBoot)
+                    await Task.Delay(1500);
+            }
+
             _settings = AppSettings.Load();
             _tracker = new WindowTrackerService();
             _statusService = new SystemStatusService();
@@ -70,6 +85,7 @@ public partial class App : Application
                 ToggleQuickFlyout,
                 OpenSettings,
                 ExitApplication);
+            _topBar.SetExplorerRestartCallback(OnExplorerRestarted);
 
             _dock = new DockWindow(_settings, _tracker, OpenSettings, ExitApplication);
 
@@ -85,13 +101,20 @@ public partial class App : Application
             _topBar.Show();
             _dock.Show();
 
-            // Gently trim RAM once initial UI has settled
-            var initTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+            // Gently trim RAM once initial UI has settled & re-assert shell state after boot
+            var initTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(isWindowsBoot ? 4 : 2) };
             initTimer.Tick += (_, _) =>
             {
                 initTimer.Stop();
                 if (_settings.HideWindowsTaskbar)
+                {
+                    Win32.SetTaskbarAutoHide(true);
                     Win32.SetWindowsTaskbarVisible(false);
+                    if (isWindowsBoot)
+                        _topBar?.ReassertTopBar();
+                }
                 Win32.TrimMemory();
             };
             initTimer.Start();
@@ -107,6 +130,41 @@ public partial class App : Application
                 MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    private async void OnExplorerRestarted()
+    {
+        try
+        {
+            await Task.Delay(900);
+            if (_settings.HideWindowsTaskbar)
+            {
+                Win32.SetTaskbarAutoHide(true);
+                _taskbarStateModified = true;
+                Win32.SetWindowsTaskbarVisible(false);
+            }
+            _topBar?.ReassertTopBar();
+        }
+        catch { }
+    }
+
+    private async void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        try
+        {
+            await Task.Delay(1500);
+            Dispatcher.Invoke(() =>
+            {
+                if (_settings.HideWindowsTaskbar)
+                {
+                    Win32.SetTaskbarAutoHide(true);
+                    Win32.SetWindowsTaskbarVisible(false);
+                }
+                _topBar?.ReassertTopBar();
+            });
+        }
+        catch { }
     }
 
     private void SetupTrayIcon()
@@ -208,6 +266,7 @@ public partial class App : Application
 
     private void ExitApplication()
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         RestoreSystemState();
         _quickFlyout?.Close();
         _calendarPopup?.Close();

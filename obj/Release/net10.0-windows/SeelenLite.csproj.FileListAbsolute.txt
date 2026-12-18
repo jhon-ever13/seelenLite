@@ -33,3 +33,4 @@ C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scr
 C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.runtimeconfig.json
 C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.dll
 C:\Users\Jhon\.gemini\antigravity\brain\82e0800d-5a7e-45d9-8c51-1386e91cf545\scratch\build_check\SeelenLite.pdb
+D:\Seelen jh\obj\Release\net10.0-windows\SeelenLite.sourcelink.json

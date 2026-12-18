@@ -501,18 +501,64 @@ public static class Win32
     }
 
     // --- Taskbar Visibility ---
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const uint LWA_ALPHA = 0x00000002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint RegisterWindowMessage(string lpString);
+
+    public static bool IsShellReady()
+    {
+        return FindWindow("Shell_TrayWnd", null) != IntPtr.Zero;
+    }
+
+    private static void ApplyTaskbarWindowVisibility(IntPtr hwnd, bool visible)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        if (!visible)
+        {
+            // Make completely transparent + disabled + hidden so Windows 11 ABS_AUTOHIDE
+            // hover can NEVER show or flicker the native taskbar underneath our macOS Dock.
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_LAYERED) == 0)
+                SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+            EnableWindow(hwnd, false);
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        else
+        {
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            EnableWindow(hwnd, true);
+            ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+
     public static void SetWindowsTaskbarVisible(bool visible)
     {
-        int cmd = visible ? SW_SHOW : SW_HIDE;
         IntPtr tray = FindWindow("Shell_TrayWnd", null);
         if (tray != IntPtr.Zero)
-            ShowWindow(tray, cmd);
+            ApplyTaskbarWindowVisibility(tray, visible);
 
         IntPtr secondary = IntPtr.Zero;
         while ((secondary = FindWindowEx(IntPtr.Zero, secondary, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
         {
-            ShowWindow(secondary, cmd);
+            ApplyTaskbarWindowVisibility(secondary, visible);
         }
+    }
+
+    public static void SuppressWindowsTaskbarIfVisible()
+    {
+        IntPtr tray = FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero && IsWindowVisible(tray))
+            ApplyTaskbarWindowVisibility(tray, false);
     }
 
     // --- Monitor Brightness (DDC/CI via dxva2.dll) ---

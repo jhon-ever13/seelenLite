@@ -92,7 +92,7 @@ public class AppSettings
             {
                 string? exePath = Environment.ProcessPath;
                 if (!string.IsNullOrEmpty(exePath))
-                    key.SetValue("SeelenLite", $"\"{exePath}\"");
+                    key.SetValue("SeelenLite", $"\"{exePath}\" --startup");
             }
             else
             {

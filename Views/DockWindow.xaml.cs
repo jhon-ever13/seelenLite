@@ -193,6 +193,9 @@ public partial class DockWindow : Window
 
     private void UpdateAutoHide()
     {
+        if (_settings.HideWindowsTaskbar)
+            Win32.SuppressWindowsTaskbarIfVisible();
+
         if (!_settings.DockAutoHide)
         {
             if (_isHidden) SlideDock(show: true);

@@ -64,6 +64,10 @@ public partial class TopBarWindow : Window
     private const int EXIT_HOTKEY_ID = 9001;
     private const int WM_MOUSEACTIVATE = 0x0021;
     private HwndSource? _hwndSource;
+    private uint _taskbarCreatedMsg;
+    private Action? _onExplorerRestarted;
+
+    public void SetExplorerRestartCallback(Action callback) => _onExplorerRestarted = callback;
 
     public TopBarWindow(
         AppSettings settings,
@@ -116,7 +120,8 @@ public partial class TopBarWindow : Window
         Win32.MakeToolWindow(_hwnd);
         Win32.EnsureTopmost(_hwnd);
 
-        // Register global Ctrl+Alt+Q emergency exit hotkey
+        // Register global Ctrl+Alt+Q emergency exit hotkey + Explorer restart notification
+        _taskbarCreatedMsg = Win32.RegisterWindowMessage("TaskbarCreated");
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
         Win32.RegisterHotKey(_hwnd, EXIT_HOTKEY_ID, Win32.MOD_CONTROL | Win32.MOD_ALT, (uint)KeyInterop.VirtualKeyFromKey(Key.Q));
@@ -151,6 +156,17 @@ public partial class TopBarWindow : Window
         });
     }
 
+    public void ReassertTopBar()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        Left = 0;
+        Top = 0;
+        Width = SystemParameters.PrimaryScreenWidth;
+        UnregisterAppBar();
+        RegisterAppBar();
+        Win32.EnsureTopmost(_hwnd);
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WM_MOUSEACTIVATE)
@@ -163,6 +179,10 @@ public partial class TopBarWindow : Window
         {
             handled = true;
             _exitApp();
+        }
+        else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        {
+            Dispatcher.BeginInvoke(() => _onExplorerRestarted?.Invoke());
         }
         return IntPtr.Zero;
     }

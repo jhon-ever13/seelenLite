@@ -60,23 +60,16 @@ El ejecutable quedará generado en:
 bin\Release\net10.0-windows\SeelenLite.exe
 ```
 
-### 2. Instalar para uso permanente (opcional)
-Si deseas mover la app a una carpeta fija (por ejemplo `C:\Apps\SeelenLite`) o generar una versión lista para llevar sin depender de la carpeta de desarrollo:
+### 2. Instalación permanente en 1 clic (recomendado)
+Haz doble clic en **`Instalar_SeelenLite.bat`**. Este script automáticamente:
+- Publica un ejecutable único en `%LocalAppData%\SeelenLite\SeelenLite.exe`.
+- Activa el **inicio automático con Windows** (`--startup`, esperando de forma segura a que cargue Explorer al encender la PC).
+- Crea el acceso directo **SeelenLite** en el Menú Inicio.
+- Inicia la aplicación de inmediato.
 
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained false -o "C:\Apps\SeelenLite"
-```
+Para desinstalar por completo y restaurar la barra de Windows, ejecuta **`Desinstalar_SeelenLite.bat`**.
 
-> Si prefieres un ejecutable totalmente independiente (que incluya .NET sin necesitar tenerlo instalado en otra PC):
-> ```powershell
-> dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o "C:\Apps\SeelenLite"
-> ```
-
-### 3. Activar inicio automático con Windows
-1. Abre **Acceso fácil** (último botón arriba a la derecha) → haz clic en **`⚙` (Ajustes)**.
-2. Activa la opción **«Iniciar SeelenLite automáticamente con Windows»**.
-
-*(La configuración se guarda automáticamente en `%AppData%\SeelenLite\settings.json`.)*
+*(También puedes activar/desactivar el inicio automático desde **Acceso fácil → `⚙` Ajustes**, o compilar manualmente con `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o "C:\Apps\SeelenLite"`.)*
 
 ---
 
