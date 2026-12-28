@@ -333,6 +333,19 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void NavModule_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageGeneral == null || PageTheme == null || PageDock == null || PageWindows == null || PageTopBar == null)
+            return;
+
+        PageGeneral.Visibility = ReferenceEquals(sender, NavGeneral) ? Visibility.Visible : Visibility.Collapsed;
+        PageTheme.Visibility = ReferenceEquals(sender, NavTheme) ? Visibility.Visible : Visibility.Collapsed;
+        PageDock.Visibility = ReferenceEquals(sender, NavDock) ? Visibility.Visible : Visibility.Collapsed;
+        PageWindows.Visibility = ReferenceEquals(sender, NavWindows) ? Visibility.Visible : Visibility.Collapsed;
+        PageTopBar.Visibility = ReferenceEquals(sender, NavTopBar) ? Visibility.Visible : Visibility.Collapsed;
+        ContentScroll?.ScrollToTop();
+    }
+
     private void ExitApp_Click(object sender, RoutedEventArgs e)
     {
         _exitApp();
