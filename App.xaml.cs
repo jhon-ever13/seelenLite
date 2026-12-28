@@ -26,8 +26,11 @@ public partial class App : Application
     private QuickFlyoutWindow? _quickFlyout;
     private SettingsWindow? _settingsWindow;
     private DispatcherTimer? _popupReclaimTimer;
+    private DispatcherTimer? _idleMemoryTrimTimer;
     private int _originalTaskbarState;
     private bool _taskbarStateModified;
+
+    private const long IdleTrimThresholdBytes = 24L * 1024 * 1024; // Trim gently only if WorkingSet > 24 MB
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -108,7 +111,26 @@ public partial class App : Application
             _popupReclaimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
             _popupReclaimTimer.Tick += (_, _) => ReclaimIdlePopups();
 
-            // Gently trim RAM once initial UI has settled & re-assert shell state after boot
+            // Periodic low-priority WorkingSet trim when completely idle (keeps Task Manager RAM ~12-25 MB)
+            _idleMemoryTrimTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(60)
+            };
+            _idleMemoryTrimTimer.Tick += (_, _) =>
+            {
+                if (!IsAnyPopupVisible() &&
+                    (_settingsWindow == null || !_settingsWindow.IsVisible) &&
+                    (_dock == null || _dock.IsHidden) &&
+                    Environment.WorkingSet > IdleTrimThresholdBytes)
+                {
+                    Win32.TrimWorkingSetLightweight();
+                }
+            };
+            _idleMemoryTrimTimer.Start();
+
+            // Enable Windows 11 Efficiency Mode (EcoQoS + Ignore high-res timer) & gently trim startup RAM
+            Win32.EnableProcessEfficiencyMode();
+
             var initTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(isWindowsBoot ? 4 : 2) };
             initTimer.Tick += (_, _) =>
             {
@@ -364,6 +386,7 @@ public partial class App : Application
     private void ExitApplication()
     {
         _popupReclaimTimer?.Stop();
+        _idleMemoryTrimTimer?.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _windowManager?.ResetLastBorder();
         RestoreSystemState();

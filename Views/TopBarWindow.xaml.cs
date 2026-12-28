@@ -119,8 +119,8 @@ public partial class TopBarWindow : Window
         _clockTimer = new DispatcherTimer();
         _clockTimer.Tick += (_, _) => UpdateClockAndReschedule();
 
-        // Low-frequency status sync (3000ms): foreground & volume are OS event-driven; title is zero-alloc checked here
-        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3000) };
+        // Low-frequency status sync (4000ms): foreground & volume are OS event-driven; title is zero-alloc checked here
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(4000) };
         _statusTimer.Tick += (_, _) => UpdateStatusOnly();
     }
 

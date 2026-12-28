@@ -12,6 +12,7 @@
       }
     ],
     "configProperties": {
+      "System.GC.ConserveMemory": 9,
       "System.GC.Concurrent": false,
       "System.GC.Server": false,
       "System.GC.DynamicAdaptationMode": 1,
@@ -19,6 +20,7 @@
       "System.Reflection.Metadata.MetadataUpdater.IsSupported": false,
       "System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization": false,
       "System.Runtime.TieredCompilation": true,
+      "System.Runtime.TieredPGO": false,
       "CSWINRT_USE_WINDOWS_UI_XAML_PROJECTIONS": false
     }
   }

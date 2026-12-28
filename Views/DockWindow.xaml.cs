@@ -28,11 +28,13 @@ public partial class DockWindow : Window
         public string ExecutablePath { get; set; } = string.Empty;
         public IntPtr Hwnd { get; set; }
         public bool IsPinned { get; set; }
+        public bool IsRunning { get; set; }
         public bool IsSpecialStart { get; set; }
         public bool IsRecycleBin { get; set; }
         public ScaleTransform Scale { get; } = new(1, 1);
         public TranslateTransform Lift { get; } = new(0, 0);
         public FrameworkElement? Visual { get; set; }
+        public Border? Indicator { get; set; }
     }
 
     // Frozen shared visual assets (zero brush/font allocations per dock rebuild)
@@ -47,8 +49,10 @@ public partial class DockWindow : Window
     private static readonly SolidColorBrush RunningIndicatorBrush = CreateFrozenBrush(220, 232, 248, 195);
     private static readonly CubicEase EaseOut = CreateFrozenEase(EasingMode.EaseOut);
     private static readonly CubicEase EaseIn = CreateFrozenEase(EasingMode.EaseIn);
-    private static readonly TimeSpan HiddenAutoHideInterval = TimeSpan.FromMilliseconds(110);
-    private static readonly TimeSpan VisibleAutoHideInterval = TimeSpan.FromMilliseconds(45);
+    private static readonly TimeSpan HiddenAutoHideInterval = TimeSpan.FromMilliseconds(125);
+    private static readonly TimeSpan VisibleAutoHideInterval = TimeSpan.FromMilliseconds(50);
+
+    public bool IsHidden => _isHidden;
 
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
@@ -415,7 +419,7 @@ public partial class DockWindow : Window
 
         openWindows.Sort((a, b) => _windowOrder[a.Hwnd].CompareTo(_windowOrder[b.Hwnd]));
 
-        // Build compact signature with reusable StringBuilder
+        // Build structure-only signature (excludes IsActive so focus changes update indicator IN-PLACE with zero allocations!)
         _sigBuilder.Clear();
         for (int i = 0; i < _settings.PinnedApps.Count; i++)
         {
@@ -423,11 +427,13 @@ public partial class DockWindow : Window
             _sigBuilder.Append(_settings.PinnedApps[i].ExecutablePath);
         }
         _sigBuilder.Append('|');
+        IntPtr activeHwnd = IntPtr.Zero;
         for (int i = 0; i < openWindows.Count; i++)
         {
             if (i > 0) _sigBuilder.Append(',');
             var w = openWindows[i];
-            _sigBuilder.Append(w.Hwnd).Append(':').Append(w.IsActive ? '1' : '0');
+            _sigBuilder.Append(w.Hwnd);
+            if (w.IsActive) activeHwnd = w.Hwnd;
         }
         _sigBuilder.Append('|').Append(_settings.DockIconSize)
                    .Append('|').Append(_settings.ShowRecycleBinInDock ? '1' : '0')
@@ -436,7 +442,11 @@ public partial class DockWindow : Window
         string sig = _sigBuilder.ToString();
 
         if (!force && sig == _lastSignature)
+        {
+            // Zero-allocation in-place active bar update!
+            UpdateActiveIndicatorsInPlace(activeHwnd);
             return;
+        }
 
         // Avoid jarring rebuild while user is actively magnifying icons
         if (!force && _isPointerHoveringDock)
@@ -536,6 +546,25 @@ public partial class DockWindow : Window
                 IsRecycleBin = true
             };
             AddVisualItem(tag, rbIcon, rbIcon == null ? "\uE74D" : null, isRunning: false, isActive: false, size: size);
+        }
+    }
+
+    private void UpdateActiveIndicatorsInPlace(IntPtr activeHwnd)
+    {
+        for (int i = 0; i < _currentItems.Count; i++)
+        {
+            var item = _currentItems[i];
+            if (!item.IsRunning || item.Indicator == null) continue;
+
+            bool isActive = activeHwnd != IntPtr.Zero && item.Hwnd == activeHwnd;
+            double targetW = isActive ? 14 : 4.5;
+            if (Math.Abs(item.Indicator.Width - targetW) > 0.1)
+            {
+                item.Indicator.Width = targetW;
+                item.Indicator.Height = isActive ? 3.5 : 4.5;
+                item.Indicator.CornerRadius = new CornerRadius(isActive ? 1.75 : 2.25);
+                item.Indicator.Background = isActive ? ActiveIndicatorBrush : RunningIndicatorBrush;
+            }
         }
     }
 
@@ -653,6 +682,8 @@ public partial class DockWindow : Window
         container.MouseLeftButtonUp += DockItem_LeftClick;
         container.MouseRightButtonUp += DockItem_RightClick;
 
+        tag.IsRunning = isRunning;
+        tag.Indicator = indicator;
         tag.Visual = container;
         _currentItems.Add(tag);
         DockItemsPanel.Children.Add(container);

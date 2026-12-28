@@ -79,7 +79,8 @@ public class SystemStatusService
     private static readonly IntPtr HWND_BROADCAST = new(0xFFFF);
 
     private const long RecycleBinCacheTtlMs = 15_000;
-    private const long BluetoothCacheTtlMs = 15_000;
+    private const long BluetoothCacheTtlMs = 30_000;
+    private const long BluetoothBleIdleScanTtlMs = 60_000;
     private const long DarkModeCacheTtlMs = 30_000;
     private const long NetworkFallbackRefreshMs = 60_000;
     private static readonly IntPtr InvalidHandleValue = new(-1);
@@ -112,6 +113,7 @@ public class SystemStatusService
     private static readonly object BluetoothLock = new();
     private static BluetoothSummary _cachedBluetoothSummary = new(0, 0, string.Empty, null, "Bluetooth");
     private static long _lastBluetoothTick;
+    private static long _lastBleIdleScanTick;
 
     static SystemStatusService()
     {
@@ -386,10 +388,97 @@ public class SystemStatusService
             if (!forceRefresh && _lastBluetoothTick != 0 && (now - _lastBluetoothTick) < BluetoothCacheTtlMs)
                 return _cachedBluetoothSummary;
 
+            if (!forceRefresh)
+            {
+                // Ultra-light background path: check connected Classic BT first without loading SetupAPI
+                if (!HasAnyConnectedClassicBluetooth())
+                {
+                    if (_lastBleIdleScanTick != 0 && (now - _lastBleIdleScanTick) < BluetoothBleIdleScanTtlMs)
+                    {
+                        if (_cachedBluetoothSummary.ConnectedCount > 0)
+                            _cachedBluetoothSummary = new BluetoothSummary(0, _cachedBluetoothSummary.TotalPairedCount, string.Empty, null, "Bluetooth (sin conectar)");
+                        _lastBluetoothTick = now;
+                        return _cachedBluetoothSummary;
+                    }
+
+                    _lastBleIdleScanTick = now;
+                    var bleMap = new Dictionary<string, PnpBluetoothBatteryInfo>(StringComparer.OrdinalIgnoreCase);
+                    QueryEnumeratorBatteries("BTHLE", isBle: true, bleMap);
+                    QueryEnumeratorBatteries("BTHLEDEVICE", isBle: true, bleMap);
+
+                    BluetoothDeviceItem? bleConnected = null;
+                    int bleCount = 0;
+                    foreach (var kvp in bleMap)
+                    {
+                        if (!kvp.Value.IsConnected) continue;
+                        bleCount++;
+                        var item = new BluetoothDeviceItem(
+                            Name: string.IsNullOrWhiteSpace(kvp.Value.FriendlyName) ? "Dispositivo BLE" : CleanBluetoothPnpName(kvp.Value.FriendlyName),
+                            Connected: true,
+                            Authenticated: true,
+                            Remembered: true,
+                            Address: FormatCompactMacWithColons(kvp.Key),
+                            BatteryPercent: kvp.Value.BatteryPercent);
+
+                        if (bleConnected == null || item.BatteryPercent < bleConnected.BatteryPercent)
+                            bleConnected = item;
+                    }
+
+                    _cachedBluetoothSummary = bleConnected != null
+                        ? new BluetoothSummary(
+                            bleCount,
+                            Math.Max(bleCount, _cachedBluetoothSummary.TotalPairedCount),
+                            bleConnected.Name,
+                            bleConnected.BatteryPercent,
+                            $"Bluetooth conectado:\n{bleConnected.Name}: {bleConnected.BatteryPercent}% batería")
+                        : new BluetoothSummary(0, _cachedBluetoothSummary.TotalPairedCount, string.Empty, null, "Bluetooth (sin conectar)");
+
+                    _lastBluetoothTick = now;
+                    return _cachedBluetoothSummary;
+                }
+            }
+
             var devices = GetBluetoothDevicesInternal();
             _cachedBluetoothSummary = BuildBluetoothSummary(devices);
             _lastBluetoothTick = now;
+            _lastBleIdleScanTick = now;
             return _cachedBluetoothSummary;
+        }
+    }
+
+    private static bool HasAnyConnectedClassicBluetooth()
+    {
+        IntPtr hFind = IntPtr.Zero;
+        try
+        {
+            var searchParams = new Win32.BLUETOOTH_DEVICE_SEARCH_PARAMS
+            {
+                dwSize = (uint)Marshal.SizeOf<Win32.BLUETOOTH_DEVICE_SEARCH_PARAMS>(),
+                fReturnAuthenticated = false,
+                fReturnRemembered = false,
+                fReturnUnknown = false,
+                fReturnConnected = true,
+                fIssueInquiry = false,
+                cTimeoutMultiplier = 0,
+                hRadio = IntPtr.Zero
+            };
+            var info = new Win32.BLUETOOTH_DEVICE_INFO
+            {
+                dwSize = (uint)Marshal.SizeOf<Win32.BLUETOOTH_DEVICE_INFO>()
+            };
+            hFind = Win32.BluetoothFindFirstDevice(ref searchParams, ref info);
+            return hFind != IntPtr.Zero && info.fConnected;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (hFind != IntPtr.Zero)
+            {
+                try { Win32.BluetoothFindDeviceClose(hFind); } catch { }
+            }
         }
     }
 
