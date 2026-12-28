@@ -60,6 +60,13 @@ public partial class DockWindow : Window
     private readonly List<DockItemTag> _currentItems = new();
     private readonly StringBuilder _sigBuilder = new(256);
 
+    // Stable open-order tracking so windows (e.g. multiple Chrome profiles) NEVER jump positions on focus change
+    private readonly Dictionary<IntPtr, long> _windowOrder = new();
+    private readonly HashSet<IntPtr> _seenOpenHwnds = new();
+    private readonly List<IntPtr> _staleHwnds = new();
+    private readonly Dictionary<string, int> _exeWindowCounts = new(StringComparer.OrdinalIgnoreCase);
+    private long _nextWindowOrder;
+
     private IntPtr _hwnd;
     private bool _isHidden;
     private bool _isClosing;
@@ -376,6 +383,38 @@ public partial class DockWindow : Window
         var openWindows = _tracker.GetOpenTaskbarWindows();
         bool isRecycleBinFull = SystemStatusService.IsRecycleBinFullCached();
 
+        // Stabilize window positions by first-seen open order (instead of Win32 Z-order)
+        // so switching between Chrome profiles or open apps never shuffles icons in the Dock.
+        _seenOpenHwnds.Clear();
+        _exeWindowCounts.Clear();
+        for (int i = 0; i < openWindows.Count; i++)
+        {
+            var w = openWindows[i];
+            _seenOpenHwnds.Add(w.Hwnd);
+            if (!_windowOrder.ContainsKey(w.Hwnd))
+                _windowOrder[w.Hwnd] = ++_nextWindowOrder;
+
+            if (!string.IsNullOrEmpty(w.ExecutablePath))
+            {
+                _exeWindowCounts.TryGetValue(w.ExecutablePath, out int cnt);
+                _exeWindowCounts[w.ExecutablePath] = cnt + 1;
+            }
+        }
+
+        if (_windowOrder.Count > _seenOpenHwnds.Count)
+        {
+            _staleHwnds.Clear();
+            foreach (var hwndKey in _windowOrder.Keys)
+            {
+                if (!_seenOpenHwnds.Contains(hwndKey))
+                    _staleHwnds.Add(hwndKey);
+            }
+            for (int i = 0; i < _staleHwnds.Count; i++)
+                _windowOrder.Remove(_staleHwnds[i]);
+        }
+
+        openWindows.Sort((a, b) => _windowOrder[a.Hwnd].CompareTo(_windowOrder[b.Hwnd]));
+
         // Build compact signature with reusable StringBuilder
         _sigBuilder.Clear();
         for (int i = 0; i < _settings.PinnedApps.Count; i++)
@@ -412,7 +451,7 @@ public partial class DockWindow : Window
         // 1. Start / Launcher Button (leftmost)
         AddSpecialButton("Inicio", "\uE71D", isStart: true, size: size);
 
-        // 2. Pinned Apps
+        // 2. Pinned Apps (always bound to earliest-opened matching window, never stolen by Z-order)
         var matchedHwnds = new HashSet<IntPtr>();
         foreach (var pinned in _settings.PinnedApps)
         {
@@ -420,7 +459,8 @@ public partial class DockWindow : Window
             for (int i = 0; i < openWindows.Count; i++)
             {
                 var w = openWindows[i];
-                if (!string.IsNullOrEmpty(w.ExecutablePath) &&
+                if (!matchedHwnds.Contains(w.Hwnd) &&
+                    !string.IsNullOrEmpty(w.ExecutablePath) &&
                     w.ExecutablePath.Equals(pinned.ExecutablePath, StringComparison.OrdinalIgnoreCase))
                 {
                     running = w;
@@ -430,9 +470,19 @@ public partial class DockWindow : Window
 
             if (running != null) matchedHwnds.Add(running.Hwnd);
 
+            string displayLabel = pinned.Name;
+            if (running != null &&
+                !string.IsNullOrEmpty(running.ExecutablePath) &&
+                _exeWindowCounts.TryGetValue(running.ExecutablePath, out int sameExeCount) &&
+                sameExeCount > 1 &&
+                !string.IsNullOrWhiteSpace(running.Title))
+            {
+                displayLabel = FormatHoverWindowLabel(running.Title);
+            }
+
             var icon = running?.Icon ?? IconHelper.GetIconFromPath(pinned.ExecutablePath);
             AddAppIcon(
-                name: pinned.Name,
+                name: displayLabel,
                 exePath: pinned.ExecutablePath,
                 hwnd: running?.Hwnd ?? IntPtr.Zero,
                 icon: icon,
@@ -442,7 +492,7 @@ public partial class DockWindow : Window
                 size: size);
         }
 
-        // 3. Unpinned Running Apps
+        // 3. Unpinned Running Apps (locked in exact opening order)
         bool addedUnpinnedSep = false;
         for (int i = 0; i < openWindows.Count; i++)
         {
@@ -455,8 +505,17 @@ public partial class DockWindow : Window
                 addedUnpinnedSep = true;
             }
 
+            string displayLabel = win.AppName;
+            if (!string.IsNullOrEmpty(win.ExecutablePath) &&
+                _exeWindowCounts.TryGetValue(win.ExecutablePath, out int sameExeCount) &&
+                sameExeCount > 1 &&
+                !string.IsNullOrWhiteSpace(win.Title))
+            {
+                displayLabel = FormatHoverWindowLabel(win.Title);
+            }
+
             AddAppIcon(
-                name: win.AppName,
+                name: displayLabel,
                 exePath: win.ExecutablePath,
                 hwnd: win.Hwnd,
                 icon: win.Icon,
@@ -478,6 +537,12 @@ public partial class DockWindow : Window
             };
             AddVisualItem(tag, rbIcon, rbIcon == null ? "\uE74D" : null, isRunning: false, isActive: false, size: size);
         }
+    }
+
+    private static string FormatHoverWindowLabel(string title)
+    {
+        string trimmed = title.Trim();
+        return trimmed.Length <= 34 ? trimmed : trimmed[..33].TrimEnd() + "…";
     }
 
     private void AddSeparator(double size)
