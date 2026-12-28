@@ -1,28 +1,31 @@
 <Application x:Class="SeelenLite.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+             mc:Ignorable="po"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <!-- Shared Glassmorphism Brushes -->
-        <LinearGradientBrush x:Key="GlassMenuBg" StartPoint="0,0" EndPoint="0,1">
+        <!-- Shared Glassmorphism Brushes (frozen for zero per-element Freezable overhead) -->
+        <LinearGradientBrush x:Key="GlassMenuBg" StartPoint="0,0" EndPoint="0,1" po:Freeze="True">
             <GradientStop Color="#F2171D2B" Offset="0"/>
             <GradientStop Color="#EB101520" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="GlassSpecularBorder" StartPoint="0,0" EndPoint="0,1">
+        <LinearGradientBrush x:Key="GlassSpecularBorder" StartPoint="0,0" EndPoint="0,1" po:Freeze="True">
             <GradientStop Color="#58FFFFFF" Offset="0"/>
             <GradientStop Color="#22FFFFFF" Offset="0.35"/>
             <GradientStop Color="#16FFFFFF" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="GlassSeparatorBrush" StartPoint="0,0" EndPoint="1,0">
+        <LinearGradientBrush x:Key="GlassSeparatorBrush" StartPoint="0,0" EndPoint="1,0" po:Freeze="True">
             <GradientStop Color="#00FFFFFF" Offset="0"/>
             <GradientStop Color="#34FFFFFF" Offset="0.2"/>
             <GradientStop Color="#34FFFFFF" Offset="0.8"/>
             <GradientStop Color="#00FFFFFF" Offset="1"/>
         </LinearGradientBrush>
 
-        <!-- Global Dark Glass ContextMenu (macOS / Seelen UI look) -->
+        <!-- Global Dark Glass ContextMenu (zero-shader layered border for SoftwareOnly efficiency) -->
         <Style TargetType="ContextMenu">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
@@ -30,16 +33,21 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ContextMenu">
-                        <Border Background="{StaticResource GlassMenuBg}"
-                                BorderBrush="{StaticResource GlassSpecularBorder}"
-                                BorderThickness="1"
-                                CornerRadius="13"
-                                Padding="5"
-                                Margin="8">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="5" Opacity="0.58"/>
-                            </Border.Effect>
-                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        <Border Padding="2"
+                                CornerRadius="16"
+                                Background="#20000000"
+                                Margin="4">
+                            <Border Padding="1.5"
+                                    CornerRadius="14.5"
+                                    Background="#42000000">
+                                <Border Background="{StaticResource GlassMenuBg}"
+                                        BorderBrush="{StaticResource GlassSpecularBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Padding="5">
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </Border>
+                            </Border>
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>
@@ -89,31 +97,36 @@
             </Setter>
         </Style>
 
-        <!-- Dark Glass ToolTip -->
+        <!-- Dark Glass ToolTip (zero-shader layered border) -->
         <Style TargetType="ToolTip">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="HasDropShadow" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToolTip">
-                        <Border Background="{StaticResource GlassMenuBg}"
-                                BorderBrush="{StaticResource GlassSpecularBorder}"
-                                BorderThickness="1"
-                                CornerRadius="9"
-                                Padding="10,5.5"
-                                Margin="4">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.48"/>
-                            </Border.Effect>
-                            <ContentPresenter>
-                                <ContentPresenter.Resources>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="#F1F5FA"/>
-                                        <Setter Property="FontFamily" Value="Segoe UI"/>
-                                        <Setter Property="FontSize" Value="11.5"/>
-                                    </Style>
-                                </ContentPresenter.Resources>
-                            </ContentPresenter>
+                        <Border Padding="1.5"
+                                CornerRadius="11.5"
+                                Background="#20000000"
+                                Margin="2">
+                            <Border Padding="1"
+                                    CornerRadius="10"
+                                    Background="#42000000">
+                                <Border Background="{StaticResource GlassMenuBg}"
+                                        BorderBrush="{StaticResource GlassSpecularBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        Padding="10,5.5">
+                                    <ContentPresenter>
+                                        <ContentPresenter.Resources>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#F1F5FA"/>
+                                                <Setter Property="FontFamily" Value="Segoe UI"/>
+                                                <Setter Property="FontSize" Value="11.5"/>
+                                            </Style>
+                                        </ContentPresenter.Resources>
+                                    </ContentPresenter>
+                                </Border>
+                            </Border>
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>

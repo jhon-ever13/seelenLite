@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -19,6 +20,10 @@ public class SystemStatusSnapshot
     public bool HasBattery { get; set; }
     public bool IsCharging { get; set; }
     public int BatteryPercent { get; set; }
+    public int BluetoothConnectedCount { get; set; }
+    public string BluetoothPrimaryDevice { get; set; } = string.Empty;
+    public int? BluetoothBatteryPercent { get; set; }
+    public string BluetoothTooltip { get; set; } = "Bluetooth";
     public bool IsDarkMode { get; set; } = true;
     public bool IsRecycleBinFull { get; set; }
 }
@@ -34,7 +39,15 @@ public sealed record BluetoothDeviceItem(
     bool Connected,
     bool Authenticated,
     bool Remembered,
-    string Address = "");
+    string Address = "",
+    int? BatteryPercent = null);
+
+public sealed record BluetoothSummary(
+    int ConnectedCount,
+    int TotalPairedCount,
+    string PrimaryDeviceName,
+    int? PrimaryBatteryPercent,
+    string TooltipText);
 
 public sealed record NetworkDetails(
     bool IsConnected,
@@ -65,7 +78,11 @@ public class SystemStatusService
     private const uint WM_SETTINGCHANGE = 0x001A;
     private static readonly IntPtr HWND_BROADCAST = new(0xFFFF);
 
-    private const long CacheRefreshMs = 6000;
+    private const long RecycleBinCacheTtlMs = 15_000;
+    private const long BluetoothCacheTtlMs = 15_000;
+    private const long DarkModeCacheTtlMs = 30_000;
+    private const long NetworkFallbackRefreshMs = 60_000;
+    private static readonly IntPtr InvalidHandleValue = new(-1);
     private const uint ERROR_SUCCESS = 0;
     private const uint ERROR_NO_MORE_ITEMS = 259;
 
@@ -75,10 +92,15 @@ public class SystemStatusService
     private static readonly Guid HighPerformanceGuid = new("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
     private static readonly Guid UltimatePerformanceGuid = new("e9a42b02-d5df-448d-aa00-03f14749eb61");
 
+    // Zero-alloc steady-state caches for keyboard language IDs -> 3-letter codes & display names
+    private static readonly ConcurrentDictionary<int, string> LangCodeCache = new();
+    private static readonly ConcurrentDictionary<int, string> LangDisplayNameCache = new();
+
     private static readonly object NetworkLock = new();
     private static NetworkDetails _cachedNetwork = new(false, false, string.Empty, 0, string.Empty, string.Empty);
     private static long _lastNetworkTick;
     private static volatile bool _networkDirty = true;
+    private static volatile bool _networkEventsSubscribed;
 
     private static long _lastRecycleTick;
     private static bool _cachedRecycleBinFull;
@@ -87,21 +109,29 @@ public class SystemStatusService
     private static bool _cachedDarkMode = true;
     private static volatile bool _darkModeDirty = true;
 
+    private static readonly object BluetoothLock = new();
+    private static BluetoothSummary _cachedBluetoothSummary = new(0, 0, string.Empty, null, "Bluetooth");
+    private static long _lastBluetoothTick;
+
     static SystemStatusService()
     {
         try
         {
             NetworkChange.NetworkAvailabilityChanged += (_, _) => _networkDirty = true;
             NetworkChange.NetworkAddressChanged += (_, _) => _networkDirty = true;
+            _networkEventsSubscribed = true;
         }
-        catch { }
+        catch
+        {
+            _networkEventsSubscribed = false;
+        }
     }
 
-    public SystemStatusSnapshot GetSnapshot(IntPtr foregroundHwnd)
+    public SystemStatusSnapshot GetSnapshot(IntPtr foregroundHwnd, bool includeExtras = false)
     {
         var snap = new SystemStatusSnapshot();
 
-        // 1. Keyboard layout of active foreground window (zero CultureInfo allocations)
+        // 1. Keyboard layout of active foreground window (O(1) ConcurrentDictionary cache, zero CultureInfo allocs)
         try
         {
             uint tid = foregroundHwnd != IntPtr.Zero
@@ -114,21 +144,17 @@ public class SystemStatusService
         }
         catch { snap.KeyboardCode = "ESP"; }
 
-        // 2. Network (cached for 6s or refreshed on NetworkAvailabilityChanged)
+        // 2. Network (strictly event-driven via NetworkChange; zero GetAllNetworkInterfaces polling)
         var net = GetNetworkDetails(forceRefresh: false);
         snap.IsConnected = net.IsConnected;
         snap.IsWifi = net.IsWifi;
 
-        // 3. Audio (Speaker & Mic via cached CoreAudio COM endpoints)
+        // 3. Audio (zero-COM memory read via CoreAudio IAudioEndpointVolumeCallback cache)
         var (spkVol, spkMute) = CoreAudio.GetSpeakerState();
         snap.SpeakerVolume = spkVol;
         snap.SpeakerMuted = spkMute;
 
-        var (micVol, micMute) = CoreAudio.GetMicState();
-        snap.MicVolume = micVol;
-        snap.MicMuted = micMute;
-
-        // 4. Power / Battery (zero-overhead Win32 GetSystemPowerStatus)
+        // 4. Power / Battery (zero-alloc Win32 GetSystemPowerStatus)
         if (Win32.GetSystemPowerStatus(out var pwr))
         {
             snap.HasBattery = (pwr.BatteryFlag & 128) == 0 && pwr.BatteryFlag != 255;
@@ -136,11 +162,28 @@ public class SystemStatusService
             snap.BatteryPercent = pwr.BatteryLifePercent <= 100 ? pwr.BatteryLifePercent : 100;
         }
 
-        // 5. Dark Mode (cached 6s + invalidated on toggle)
-        snap.IsDarkMode = GetCachedDarkMode();
+        // 4b. Bluetooth connected device + battery (15s cached native SetupAPI/BluetoothAPIs read)
+        var bt = GetBluetoothSummary(forceRefresh: false);
+        snap.BluetoothConnectedCount = bt.ConnectedCount;
+        snap.BluetoothPrimaryDevice = bt.PrimaryDeviceName;
+        snap.BluetoothBatteryPercent = bt.PrimaryBatteryPercent;
+        snap.BluetoothTooltip = bt.TooltipText;
 
-        // 6. Recycle Bin (cached 6s)
-        snap.IsRecycleBinFull = IsRecycleBinFullCached();
+        // 5. Optional extras (skip during idle TopBar ticks to avoid activating mic COM,
+        //    opening Registry keys, or querying Recycle Bin while Dock is hidden)
+        if (includeExtras)
+        {
+            var (micVol, micMute) = CoreAudio.GetMicState();
+            snap.MicVolume = micVol;
+            snap.MicMuted = micMute;
+            snap.IsDarkMode = GetCachedDarkMode();
+            snap.IsRecycleBinFull = IsRecycleBinFullCached();
+        }
+        else
+        {
+            snap.IsDarkMode = _cachedDarkMode;
+            snap.IsRecycleBinFull = _cachedRecycleBinFull;
+        }
 
         return snap;
     }
@@ -148,7 +191,7 @@ public class SystemStatusService
     public static bool IsRecycleBinFullCached()
     {
         long now = Environment.TickCount64;
-        if (_lastRecycleTick != 0 && (now - _lastRecycleTick) < CacheRefreshMs)
+        if (_lastRecycleTick != 0 && (now - _lastRecycleTick) < RecycleBinCacheTtlMs)
             return _cachedRecycleBinFull;
 
         _lastRecycleTick = now;
@@ -166,7 +209,7 @@ public class SystemStatusService
     private static bool GetCachedDarkMode()
     {
         long now = Environment.TickCount64;
-        if (!_darkModeDirty && _lastDarkModeTick != 0 && (now - _lastDarkModeTick) < CacheRefreshMs)
+        if (!_darkModeDirty && _lastDarkModeTick != 0 && (now - _lastDarkModeTick) < DarkModeCacheTtlMs)
             return _cachedDarkMode;
 
         _cachedDarkMode = IsWindowsDarkMode();
@@ -256,9 +299,22 @@ public class SystemStatusService
     private static string GetKeyboardCodeFromHkl(IntPtr hkl)
     {
         if (hkl == IntPtr.Zero) return "ESP";
+        int langId = (int)(hkl.ToInt64() & 0xFFFF);
+        if (langId == 0) return "ESP";
+
+        if (LangCodeCache.TryGetValue(langId, out string? cached))
+            return cached;
+
+        string code = ResolveKeyboardCode(langId);
+        if (LangCodeCache.Count < 64)
+            LangCodeCache[langId] = code;
+        return code;
+    }
+
+    private static string ResolveKeyboardCode(int langId)
+    {
         try
         {
-            int langId = (int)(hkl.ToInt64() & 0xFFFF);
             var culture = CultureInfo.GetCultureInfo(langId);
             return culture.ThreeLetterISOLanguageName.ToUpperInvariant() switch
             {
@@ -282,29 +338,77 @@ public class SystemStatusService
 
     private static string GetKeyboardDisplayNameFromHkl(IntPtr hkl)
     {
+        if (hkl == IntPtr.Zero) return "ESP";
+        int langId = (int)(hkl.ToInt64() & 0xFFFF);
+        if (langId == 0) return "ESP";
+
+        if (LangDisplayNameCache.TryGetValue(langId, out string? cached))
+            return cached;
+
+        string displayName = ResolveKeyboardDisplayName(langId);
+        if (LangDisplayNameCache.Count < 64)
+            LangDisplayNameCache[langId] = displayName;
+        return displayName;
+    }
+
+    private static string ResolveKeyboardDisplayName(int langId)
+    {
         try
         {
-            int langId = (int)(hkl.ToInt64() & 0xFFFF);
             var culture = CultureInfo.GetCultureInfo(langId);
             string name = culture.NativeName;
             if (string.IsNullOrWhiteSpace(name))
                 name = culture.DisplayName;
             if (string.IsNullOrWhiteSpace(name))
-                return GetKeyboardCodeFromHkl(hkl);
+                return ResolveKeyboardCode(langId);
 
             return char.ToUpper(name[0], culture) + name[1..];
         }
         catch
         {
-            return GetKeyboardCodeFromHkl(hkl);
+            return ResolveKeyboardCode(langId);
         }
     }
 
-    // --- Native Bluetooth Devices (BluetoothAPIs.dll) ---
+    // --- Native Bluetooth Devices & Battery (BluetoothAPIs.dll + SetupAPI.dll) ---
+
+    private readonly record struct PnpBluetoothBatteryInfo(int BatteryPercent, bool IsConnected, string FriendlyName, bool IsBle);
+
+    public static BluetoothSummary GetBluetoothSummary(bool forceRefresh = false)
+    {
+        long now = Environment.TickCount64;
+        if (!forceRefresh && _lastBluetoothTick != 0 && (now - _lastBluetoothTick) < BluetoothCacheTtlMs)
+            return _cachedBluetoothSummary;
+
+        lock (BluetoothLock)
+        {
+            now = Environment.TickCount64;
+            if (!forceRefresh && _lastBluetoothTick != 0 && (now - _lastBluetoothTick) < BluetoothCacheTtlMs)
+                return _cachedBluetoothSummary;
+
+            var devices = GetBluetoothDevicesInternal();
+            _cachedBluetoothSummary = BuildBluetoothSummary(devices);
+            _lastBluetoothTick = now;
+            return _cachedBluetoothSummary;
+        }
+    }
 
     public static List<BluetoothDeviceItem> GetBluetoothDevices()
     {
+        var devices = GetBluetoothDevicesInternal();
+        lock (BluetoothLock)
+        {
+            _cachedBluetoothSummary = BuildBluetoothSummary(devices);
+            _lastBluetoothTick = Environment.TickCount64;
+        }
+        return devices;
+    }
+
+    private static List<BluetoothDeviceItem> GetBluetoothDevicesInternal()
+    {
         var devices = new List<BluetoothDeviceItem>();
+        var pnpBatteries = QueryBluetoothPnpBatteries();
+        var seenNormalizedMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IntPtr hFind = IntPtr.Zero;
 
         try
@@ -321,48 +425,48 @@ public class SystemStatusService
                 hRadio = IntPtr.Zero
             };
 
-            var info = new Win32.BLUETOOTH_DEVICE_INFO
-            {
-                dwSize = (uint)Marshal.SizeOf<Win32.BLUETOOTH_DEVICE_INFO>()
-            };
+            uint infoSize = (uint)Marshal.SizeOf<Win32.BLUETOOTH_DEVICE_INFO>();
+            var info = new Win32.BLUETOOTH_DEVICE_INFO { dwSize = infoSize };
 
             hFind = Win32.BluetoothFindFirstDevice(ref searchParams, ref info);
-            if (hFind == IntPtr.Zero)
-                return devices;
-
-            var seenAddresses = new HashSet<ulong>();
-            do
+            if (hFind != IntPtr.Zero)
             {
-                if (seenAddresses.Add(info.Address))
+                var seenAddresses = new HashSet<ulong>();
+                do
                 {
-                    string addr = FormatBluetoothAddress(info.Address);
-                    string name = string.IsNullOrWhiteSpace(info.szName)
-                        ? $"Dispositivo ({addr})"
-                        : info.szName.Trim();
+                    if (seenAddresses.Add(info.Address))
+                    {
+                        string addr = FormatBluetoothAddress(info.Address);
+                        string compactMac = FormatBluetoothAddressCompact(info.Address);
+                        seenNormalizedMacs.Add(compactMac);
 
-                    devices.Add(new BluetoothDeviceItem(
-                        Name: name,
-                        Connected: info.fConnected,
-                        Authenticated: info.fAuthenticated,
-                        Remembered: info.fRemembered,
-                        Address: addr));
+                        string name = string.IsNullOrWhiteSpace(info.szName)
+                            ? $"Dispositivo ({addr})"
+                            : info.szName.Trim();
+
+                        int? battery = null;
+                        bool connected = info.fConnected;
+
+                        if (pnpBatteries.TryGetValue(compactMac, out var pnp))
+                        {
+                            battery = pnp.BatteryPercent;
+                            if (pnp.IsConnected)
+                                connected = true;
+                        }
+
+                        devices.Add(new BluetoothDeviceItem(
+                            Name: name,
+                            Connected: connected,
+                            Authenticated: info.fAuthenticated,
+                            Remembered: info.fRemembered,
+                            Address: addr,
+                            BatteryPercent: battery));
+                    }
+
+                    info = new Win32.BLUETOOTH_DEVICE_INFO { dwSize = infoSize };
                 }
-
-                info = new Win32.BLUETOOTH_DEVICE_INFO
-                {
-                    dwSize = (uint)Marshal.SizeOf<Win32.BLUETOOTH_DEVICE_INFO>()
-                };
+                while (Win32.BluetoothFindNextDevice(hFind, ref info));
             }
-            while (Win32.BluetoothFindNextDevice(hFind, ref info));
-
-            devices.Sort((a, b) =>
-            {
-                int cmp = b.Connected.CompareTo(a.Connected);
-                if (cmp != 0) return cmp;
-                cmp = b.Authenticated.CompareTo(a.Authenticated);
-                if (cmp != 0) return cmp;
-                return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
-            });
         }
         catch
         {
@@ -376,7 +480,319 @@ public class SystemStatusService
             }
         }
 
+        // Also include pure BLE devices (e.g. BLE mice/keyboards/earbuds) exposing PnP battery
+        foreach (var kvp in pnpBatteries)
+        {
+            if (!kvp.Value.IsBle || seenNormalizedMacs.Contains(kvp.Key))
+                continue;
+
+            string formattedAddr = FormatCompactMacWithColons(kvp.Key);
+            string displayName = CleanBluetoothPnpName(kvp.Value.FriendlyName);
+            if (string.IsNullOrWhiteSpace(displayName))
+                displayName = $"Dispositivo BLE ({formattedAddr})";
+
+            devices.Add(new BluetoothDeviceItem(
+                Name: displayName,
+                Connected: kvp.Value.IsConnected,
+                Authenticated: true,
+                Remembered: true,
+                Address: formattedAddr,
+                BatteryPercent: kvp.Value.BatteryPercent));
+        }
+
+        devices.Sort((a, b) =>
+        {
+            int cmp = b.Connected.CompareTo(a.Connected);
+            if (cmp != 0) return cmp;
+            cmp = (b.BatteryPercent.HasValue ? 1 : 0).CompareTo(a.BatteryPercent.HasValue ? 1 : 0);
+            if (cmp != 0) return cmp;
+            cmp = b.Authenticated.CompareTo(a.Authenticated);
+            if (cmp != 0) return cmp;
+            return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+        });
+
         return devices;
+    }
+
+    private static BluetoothSummary BuildBluetoothSummary(List<BluetoothDeviceItem> devices)
+    {
+        int connectedCount = 0;
+        BluetoothDeviceItem? primaryWithBattery = null;
+        BluetoothDeviceItem? primaryConnected = null;
+        var tipLines = new List<string>();
+
+        for (int i = 0; i < devices.Count; i++)
+        {
+            var dev = devices[i];
+            if (!dev.Connected) continue;
+
+            connectedCount++;
+            primaryConnected ??= dev;
+
+            if (dev.BatteryPercent.HasValue)
+            {
+                // Prefer lowest-battery connected device if multiple report battery
+                if (primaryWithBattery == null || dev.BatteryPercent.Value < primaryWithBattery.BatteryPercent!.Value)
+                    primaryWithBattery = dev;
+
+                tipLines.Add($"{dev.Name}: {dev.BatteryPercent.Value}% batería");
+            }
+            else
+            {
+                tipLines.Add($"{dev.Name} (Conectado)");
+            }
+        }
+
+        if (connectedCount == 0)
+        {
+            string tip = devices.Count == 0
+                ? "Bluetooth (sin dispositivos)"
+                : (devices.Count == 1
+                    ? "Bluetooth (1 emparejado, sin conectar)"
+                    : $"Bluetooth ({devices.Count} emparejados, sin conectar)");
+            return new BluetoothSummary(0, devices.Count, string.Empty, null, tip);
+        }
+
+        var featured = primaryWithBattery ?? primaryConnected!;
+        string tooltip = "Bluetooth conectado:\n" + string.Join("\n", tipLines);
+
+        return new BluetoothSummary(
+            ConnectedCount: connectedCount,
+            TotalPairedCount: devices.Count,
+            PrimaryDeviceName: featured.Name,
+            PrimaryBatteryPercent: featured.BatteryPercent,
+            TooltipText: tooltip);
+    }
+
+    private static Dictionary<string, PnpBluetoothBatteryInfo> QueryBluetoothPnpBatteries()
+    {
+        var map = new Dictionary<string, PnpBluetoothBatteryInfo>(StringComparer.OrdinalIgnoreCase);
+
+        QueryEnumeratorBatteries("BTHENUM", isBle: false, map);
+        QueryEnumeratorBatteries("BTHLE", isBle: true, map);
+        QueryEnumeratorBatteries("BTHLEDEVICE", isBle: true, map);
+
+        return map;
+    }
+
+    private static unsafe void QueryEnumeratorBatteries(
+        string enumerator,
+        bool isBle,
+        Dictionary<string, PnpBluetoothBatteryInfo> results)
+    {
+        IntPtr hDevInfo = IntPtr.Zero;
+        try
+        {
+            hDevInfo = Win32.SetupDiGetClassDevs(
+                IntPtr.Zero,
+                enumerator,
+                IntPtr.Zero,
+                Win32.DIGCF_ALLCLASSES | Win32.DIGCF_PRESENT);
+
+            if (hDevInfo == IntPtr.Zero || hDevInfo == InvalidHandleValue)
+                return;
+
+            var devInfo = new Win32.SP_DEVINFO_DATA
+            {
+                cbSize = (uint)Marshal.SizeOf<Win32.SP_DEVINFO_DATA>()
+            };
+
+            char* idBuf = stackalloc char[256];
+            byte* propBuf = stackalloc byte[512];
+
+            for (uint index = 0; Win32.SetupDiEnumDeviceInfo(hDevInfo, index, ref devInfo); index++)
+            {
+                var batKey = Win32.DEVPKEY_Bluetooth_Battery;
+                if (!Win32.SetupDiGetDeviceProperty(
+                        hDevInfo,
+                        ref devInfo,
+                        ref batKey,
+                        out uint propType,
+                        propBuf,
+                        16,
+                        out uint reqSize,
+                        0))
+                {
+                    continue;
+                }
+
+                int battery = -1;
+                if (propType == Win32.DEVPROP_TYPE_BYTE && reqSize >= 1)
+                    battery = propBuf[0];
+                else if (propType == Win32.DEVPROP_TYPE_UINT32 && reqSize >= 4)
+                    battery = (int)(*(uint*)propBuf);
+
+                if (battery < 0 || battery > 100)
+                    continue;
+
+                // Read MAC address: try DEVPKEY_Bluetooth_DeviceAddress first, then parse InstanceId
+                string? compactMac = null;
+                var addrKey = Win32.DEVPKEY_Bluetooth_DeviceAddress;
+                if (Win32.SetupDiGetDeviceProperty(
+                        hDevInfo,
+                        ref devInfo,
+                        ref addrKey,
+                        out uint addrType,
+                        propBuf,
+                        128,
+                        out uint addrSize,
+                        0) && addrType == Win32.DEVPROP_TYPE_STRING && addrSize >= 24)
+                {
+                    int chars = (int)(addrSize / 2);
+                    var rawAddr = new ReadOnlySpan<char>((char*)propBuf, chars).TrimEnd('\0');
+                    compactMac = NormalizeMacFromSpan(rawAddr);
+                }
+
+                if (string.IsNullOrEmpty(compactMac) &&
+                    Win32.SetupDiGetDeviceInstanceId(hDevInfo, ref devInfo, idBuf, 256, out uint idLen) &&
+                    idLen > 0)
+                {
+                    int chars = (int)Math.Min(idLen, 256u);
+                    var instanceSpan = new ReadOnlySpan<char>(idBuf, chars).TrimEnd('\0');
+                    compactMac = ExtractMacFromInstanceId(instanceSpan);
+                }
+
+                if (string.IsNullOrEmpty(compactMac))
+                    continue;
+
+                // Read live PnP connection state (DEVPKEY_Device_IsConnected)
+                bool isConnected = false;
+                var connKey = Win32.DEVPKEY_Device_IsConnected;
+                if (Win32.SetupDiGetDeviceProperty(
+                        hDevInfo,
+                        ref devInfo,
+                        ref connKey,
+                        out uint connType,
+                        propBuf,
+                        8,
+                        out uint connSize,
+                        0) && connType == Win32.DEVPROP_TYPE_BOOLEAN && connSize >= 1)
+                {
+                    isConnected = propBuf[0] != 0;
+                }
+
+                // Read friendly name only if useful (for BLE devices)
+                string friendlyName = string.Empty;
+                if (isBle)
+                {
+                    var nameKey = Win32.DEVPKEY_Device_FriendlyName;
+                    if (Win32.SetupDiGetDeviceProperty(
+                            hDevInfo,
+                            ref devInfo,
+                            ref nameKey,
+                            out uint nameType,
+                            propBuf,
+                            512,
+                            out uint nameSize,
+                            0) && nameType == Win32.DEVPROP_TYPE_STRING && nameSize >= 2)
+                    {
+                        int chars = (int)Math.Min(nameSize / 2, 256u);
+                        friendlyName = new string((char*)propBuf, 0, chars).TrimEnd('\0', ' ');
+                    }
+                }
+
+                if (!results.TryGetValue(compactMac, out var existing) || (isConnected && !existing.IsConnected))
+                {
+                    results[compactMac] = new PnpBluetoothBatteryInfo(battery, isConnected, friendlyName, isBle);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (hDevInfo != IntPtr.Zero && hDevInfo != InvalidHandleValue)
+                Win32.SetupDiDestroyDeviceInfoList(hDevInfo);
+        }
+    }
+
+    private static string? NormalizeMacFromSpan(ReadOnlySpan<char> span)
+    {
+        Span<char> hex = stackalloc char[12];
+        int count = 0;
+        for (int i = 0; i < span.Length; i++)
+        {
+            char c = span[i];
+            if (IsHexChar(c))
+            {
+                if (count < 12)
+                    hex[count++] = char.ToUpperInvariant(c);
+                else
+                    return null;
+            }
+            else if (c != ':' && c != '-' && c != ' ')
+            {
+                return null;
+            }
+        }
+        return count == 12 ? new string(hex) : null;
+    }
+
+    private static string? ExtractMacFromInstanceId(ReadOnlySpan<char> instanceId)
+    {
+        // 1. Check explicit "DEV_" token (e.g., BTHENUM\DEV_4142F54908AB\... or BTHLE\DEV_AABBCCDDEEFF\...)
+        int devIdx = instanceId.IndexOf("DEV_".AsSpan(), StringComparison.OrdinalIgnoreCase);
+        if (devIdx >= 0 && devIdx + 16 <= instanceId.Length)
+        {
+            var candidate = instanceId.Slice(devIdx + 4, 12);
+            if (IsAllHex12(candidate))
+                return candidate.ToString().ToUpperInvariant();
+        }
+
+        // 2. Inspect segment after last '\' (e.g., 7&1B605E42&0&41420A995349_C00000000)
+        //    Avoids matching the 12-hex suffix of Bluetooth service GUIDs like {0000111E-0000-1000-8000-00805F9B34FB}
+        int lastSlash = instanceId.LastIndexOf('\\');
+        var tail = lastSlash >= 0 ? instanceId[(lastSlash + 1)..] : instanceId;
+
+        int i = 0;
+        while (i < tail.Length)
+        {
+            if (!IsHexChar(tail[i]))
+            {
+                i++;
+                continue;
+            }
+
+            int start = i;
+            while (i < tail.Length && IsHexChar(tail[i]))
+                i++;
+
+            int len = i - start;
+            if (len == 12)
+            {
+                var mac = tail.Slice(start, 12);
+                // Skip all-zero placeholders like 000000000000
+                if (!mac.SequenceEqual("000000000000".AsSpan()))
+                    return mac.ToString().ToUpperInvariant();
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsAllHex12(ReadOnlySpan<char> span)
+    {
+        if (span.Length != 12) return false;
+        for (int i = 0; i < 12; i++)
+        {
+            if (!IsHexChar(span[i])) return false;
+        }
+        return true;
+    }
+
+    private static bool IsHexChar(char c) =>
+        (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+
+    private static string CleanBluetoothPnpName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        string clean = name.Trim();
+        string[] suffixes = [" Hands-Free AG", " Hands-Free", " Battery Service", " Stereo"];
+        foreach (var suffix in suffixes)
+        {
+            if (clean.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && clean.Length > suffix.Length)
+                clean = clean[..^suffix.Length].Trim();
+        }
+        return clean;
     }
 
     private static string FormatBluetoothAddress(ulong address)
@@ -390,23 +806,44 @@ public class SystemStatusService
         return $"{b5:X2}:{b4:X2}:{b3:X2}:{b2:X2}:{b1:X2}:{b0:X2}";
     }
 
-    // --- Network Details (Cached 6s + Event-Invalidated) ---
+    private static string FormatBluetoothAddressCompact(ulong address)
+    {
+        byte b5 = (byte)((address >> 40) & 0xFF);
+        byte b4 = (byte)((address >> 32) & 0xFF);
+        byte b3 = (byte)((address >> 24) & 0xFF);
+        byte b2 = (byte)((address >> 16) & 0xFF);
+        byte b1 = (byte)((address >> 8) & 0xFF);
+        byte b0 = (byte)(address & 0xFF);
+        return $"{b5:X2}{b4:X2}{b3:X2}{b2:X2}{b1:X2}{b0:X2}";
+    }
+
+    private static string FormatCompactMacWithColons(string compactMac)
+    {
+        if (compactMac.Length != 12) return compactMac;
+        return $"{compactMac[0..2]}:{compactMac[2..4]}:{compactMac[4..6]}:{compactMac[6..8]}:{compactMac[8..10]}:{compactMac[10..12]}";
+    }
+
+    // --- Network Details (Strictly Event-Driven via NetworkChange; on-demand via forceRefresh) ---
 
     public static NetworkDetails GetNetworkDetails(bool forceRefresh = true)
     {
-        long now = Environment.TickCount64;
-        if (!forceRefresh && !_networkDirty && _lastNetworkTick != 0 && (now - _lastNetworkTick) < CacheRefreshMs)
-            return _cachedNetwork;
+        if (!forceRefresh && !_networkDirty && _lastNetworkTick != 0)
+        {
+            if (_networkEventsSubscribed || (Environment.TickCount64 - _lastNetworkTick) < NetworkFallbackRefreshMs)
+                return _cachedNetwork;
+        }
 
         lock (NetworkLock)
         {
-            now = Environment.TickCount64;
-            if (!forceRefresh && !_networkDirty && _lastNetworkTick != 0 && (now - _lastNetworkTick) < CacheRefreshMs)
+            long now = Environment.TickCount64;
+            if (!forceRefresh && !_networkDirty && _lastNetworkTick != 0 &&
+                (_networkEventsSubscribed || (now - _lastNetworkTick) < NetworkFallbackRefreshMs))
                 return _cachedNetwork;
 
+            // Clear dirty flag BEFORE querying so any event firing mid-query is not lost
+            _networkDirty = false;
             _cachedNetwork = QueryNetworkDetailsInternal();
             _lastNetworkTick = now;
-            _networkDirty = false;
             return _cachedNetwork;
         }
     }
@@ -446,15 +883,23 @@ public class SystemStatusService
                         }
                     }
 
-                    bool hasGateway = ipProps.GatewayAddresses.Any(g =>
-                        g.Address.AddressFamily == AddressFamily.InterNetwork &&
-                        !g.Address.Equals(System.Net.IPAddress.Any));
+                    bool hasGateway = false;
+                    foreach (var g in ipProps.GatewayAddresses)
+                    {
+                        if (g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                            !g.Address.Equals(System.Net.IPAddress.Any))
+                        {
+                            hasGateway = true;
+                            break;
+                        }
+                    }
 
-                    bool isVirtual = nic.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
-                                     nic.Description.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
-                                     nic.Description.Contains("WSL", StringComparison.OrdinalIgnoreCase) ||
-                                     nic.Description.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
-                                     nic.Description.Contains("Loopback", StringComparison.OrdinalIgnoreCase);
+                    string desc = nic.Description ?? string.Empty;
+                    bool isVirtual = desc.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+                                     desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
+                                     desc.Contains("WSL", StringComparison.OrdinalIgnoreCase) ||
+                                     desc.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
+                                     desc.Contains("Loopback", StringComparison.OrdinalIgnoreCase);
 
                     int score = 0;
                     if (hasGateway) score += 100;
@@ -513,8 +958,16 @@ public class SystemStatusService
         Guid activeGuid = GetActivePowerSchemeGuid();
         var plans = EnumeratePowerPlans(activeGuid);
 
-        string activePlanName = plans.FirstOrDefault(p => p.IsActive)?.Name
-            ?? GetFallbackPlanName(activeGuid);
+        string? activePlanName = null;
+        for (int i = 0; i < plans.Count; i++)
+        {
+            if (plans[i].IsActive)
+            {
+                activePlanName = plans[i].Name;
+                break;
+            }
+        }
+        activePlanName ??= GetFallbackPlanName(activeGuid);
 
         return new PowerDetails(
             HasBattery: hasBattery,
@@ -557,39 +1010,33 @@ public class SystemStatusService
         return BalancedGuid;
     }
 
-    private static List<PowerPlanItem> EnumeratePowerPlans(Guid activeGuid)
+    private static unsafe List<PowerPlanItem> EnumeratePowerPlans(Guid activeGuid)
     {
         var plans = new List<PowerPlanItem>();
-        int guidSize = Marshal.SizeOf<Guid>();
-        IntPtr guidBuf = Marshal.AllocHGlobal(guidSize);
+        Guid schemeGuid = default;
 
         try
         {
             for (uint index = 0; index < 32; index++)
             {
-                uint size = (uint)guidSize;
+                uint size = (uint)sizeof(Guid);
                 uint status = Win32.PowerEnumerate(
                     IntPtr.Zero,
                     IntPtr.Zero,
                     IntPtr.Zero,
                     Win32.ACCESS_SCHEME,
                     index,
-                    guidBuf,
+                    (IntPtr)(&schemeGuid),
                     ref size);
 
                 if (status == ERROR_NO_MORE_ITEMS) break;
                 if (status != ERROR_SUCCESS) break;
 
-                Guid schemeGuid = Marshal.PtrToStructure<Guid>(guidBuf);
                 string name = ReadPowerPlanFriendlyName(schemeGuid);
                 plans.Add(new PowerPlanItem(schemeGuid, name, schemeGuid == activeGuid));
             }
         }
         catch { }
-        finally
-        {
-            Marshal.FreeHGlobal(guidBuf);
-        }
 
         // Fallback to standard Windows power plans if enumeration returned nothing
         if (plans.Count == 0)
@@ -602,14 +1049,24 @@ public class SystemStatusService
         return plans;
     }
 
-    private static string ReadPowerPlanFriendlyName(Guid schemeGuid)
+    private static unsafe string ReadPowerPlanFriendlyName(Guid schemeGuid)
     {
         try
         {
             uint size = 0;
             Guid guid = schemeGuid;
             Win32.PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size);
-            if (size > 0 && size < 4096)
+            if (size >= 2 && size <= 1024)
+            {
+                byte* stackBuf = stackalloc byte[(int)size];
+                if (Win32.PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, (IntPtr)stackBuf, ref size) == ERROR_SUCCESS && size >= 2)
+                {
+                    string? name = Marshal.PtrToStringUni((IntPtr)stackBuf, (int)(size / 2))?.Trim('\0', ' ');
+                    if (!string.IsNullOrWhiteSpace(name))
+                        return name;
+                }
+            }
+            else if (size > 1024 && size < 4096)
             {
                 IntPtr buf = Marshal.AllocHGlobal((int)size);
                 try

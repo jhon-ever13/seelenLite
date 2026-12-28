@@ -29,6 +29,8 @@ public static class Win32
     public const int WM_HOTKEY = 0x0312;
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
+    public const uint MOD_SHIFT = 0x0004;
+    public const uint SWP_NOZORDER = 0x0004;
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -107,7 +109,50 @@ public static class Win32
     public const int DWMWA_CLOAKED = 14;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWA_BORDER_COLOR = 34;
+
+    public const int DWMWCP_DEFAULT = 0;
+    public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWCP_ROUND = 2;
+    public const int DWMWCP_ROUNDSMALL = 3;
+    public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+    public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+
+    public const uint SPI_SETDESKWALLPAPER = 0x0014;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
+
+    public static void SetWindowCornerStyle(IntPtr hwnd, int cornerPref)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+        }
+        catch { }
+    }
+
+    public static void SetWindowBorderColor(IntPtr hwnd, uint colorRef)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            int val = unchecked((int)colorRef);
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref val, sizeof(int));
+        }
+        catch { }
+    }
+
+    public static bool SetDesktopWallpaper(string imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath)) return false;
+        try
+        {
+            return SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, imagePath, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        }
+        catch { return false; }
+    }
 
     public static void EnableDarkTitleBar(IntPtr hwnd)
     {
@@ -144,6 +189,35 @@ public static class Win32
         catch { }
     }
 
+    // --- WinEventHook (Event-driven foreground & active title tracking, zero idle polling) ---
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
+    public const int OBJID_WINDOW = 0;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+    public delegate void WinEventDelegate(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
     // --- Gentle Memory Trim ---
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
@@ -157,6 +231,7 @@ public static class Win32
         {
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
             GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
             SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
         }
         catch { }
@@ -194,7 +269,7 @@ public static class Win32
         public int AnimationId;
     }
 
-    public static void EnableAcrylicBlur(IntPtr hwnd, uint abgrColor = 0x99161925)
+    public static unsafe void EnableAcrylicBlur(IntPtr hwnd, uint abgrColor = 0x99161925)
     {
         try
         {
@@ -204,23 +279,13 @@ public static class Win32
                 AccentFlags = 2,
                 GradientColor = abgrColor
             };
-            int size = Marshal.SizeOf(accent);
-            IntPtr ptr = Marshal.AllocHGlobal(size);
-            try
+            var data = new WindowCompositionAttributeData
             {
-                Marshal.StructureToPtr(accent, ptr, false);
-                var data = new WindowCompositionAttributeData
-                {
-                    Attribute = WindowCompositionAttribute.WCA_ACCENT_POLICY,
-                    SizeOfData = size,
-                    Data = ptr
-                };
-                SetWindowCompositionAttribute(hwnd, ref data);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
+                Attribute = WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                SizeOfData = sizeof(AccentPolicy),
+                Data = (IntPtr)(&accent)
+            };
+            SetWindowCompositionAttribute(hwnd, ref data);
         }
         catch { }
     }
@@ -406,7 +471,7 @@ public static class Win32
     {
         if (pid == 0) return string.Empty;
         IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (hProc == IntPtr.Zero) return string.Empty;
+        if (hProc == IntPtr.Zero || hProc == new IntPtr(-1)) return string.Empty;
         try
         {
             char* buffer = stackalloc char[512];
@@ -431,14 +496,7 @@ public static class Win32
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd))
             return false;
 
-        string cls = GetWindowClassName(hwnd);
-        if (cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        return true;
+        return !IsIgnoredShellClass(hwnd, includeCoreWindow: false);
     }
 
     public static bool CloseWindow(IntPtr hwnd)
@@ -480,10 +538,15 @@ public static class Win32
     public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     public const byte VK_LWIN = 0x5B;
+    public const byte VK_LCONTROL = 0xA2;
     public const byte VK_SPACE = 0x20;
+    public const byte VK_D = 0x44;
     public const byte VK_N = 0x4E;
     public const byte VK_A = 0x41;
     public const byte VK_TAB = 0x09;
+    public const byte VK_LEFT = 0x25;
+    public const byte VK_RIGHT = 0x27;
+    public const byte VK_F4 = 0x73;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
     public static void SendWinKeyCombo(byte key)
@@ -492,6 +555,16 @@ public static class Win32
         keybd_event(key, 0, 0, UIntPtr.Zero);
         keybd_event(key, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static void SendCtrlWinKeyCombo(byte key)
+    {
+        keybd_event(VK_LCONTROL, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+        keybd_event(key, 0, 0, UIntPtr.Zero);
+        keybd_event(key, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        keybd_event(VK_LCONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 
     public static void SendWinKeyOnly()
@@ -697,6 +770,97 @@ public static class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool BluetoothFindDeviceClose(IntPtr hFind);
 
+    // --- SetupAPI (Native PnP property reader for Bluetooth Battery & BLE status) ---
+    public const uint DIGCF_PRESENT = 0x00000002;
+    public const uint DIGCF_ALLCLASSES = 0x00000004;
+    public const uint DEVPROP_TYPE_BYTE = 0x00000003;
+    public const uint DEVPROP_TYPE_UINT32 = 0x00000007;
+    public const uint DEVPROP_TYPE_BOOLEAN = 0x00000011;
+    public const uint DEVPROP_TYPE_STRING = 0x00000012;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_DEVINFO_DATA
+    {
+        public uint cbSize;
+        public Guid ClassGuid;
+        public uint DevInst;
+        public IntPtr Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEVPROPKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    // DEVPKEY_Bluetooth_Battery = {104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2
+    public static readonly DEVPROPKEY DEVPKEY_Bluetooth_Battery = new()
+    {
+        fmtid = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),
+        pid = 2
+    };
+
+    // DEVPKEY_Bluetooth_DeviceAddress = {2BD67D8B-8BEB-48D5-87E0-6CDA3428040A}, 1
+    public static readonly DEVPROPKEY DEVPKEY_Bluetooth_DeviceAddress = new()
+    {
+        fmtid = new Guid("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A"),
+        pid = 1
+    };
+
+    // DEVPKEY_Device_IsConnected = {83DA6326-97A6-4088-9453-A1923F573B29}, 15
+    public static readonly DEVPROPKEY DEVPKEY_Device_IsConnected = new()
+    {
+        fmtid = new Guid("83DA6326-97A6-4088-9453-A1923F573B29"),
+        pid = 15
+    };
+
+    // DEVPKEY_Device_FriendlyName = {A45C254E-DF1C-4EFD-8020-67D146A850E0}, 14
+    public static readonly DEVPROPKEY DEVPKEY_Device_FriendlyName = new()
+    {
+        fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+        pid = 14
+    };
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SetupDiGetClassDevs(
+        IntPtr ClassGuid,
+        string? Enumerator,
+        IntPtr hwndParent,
+        uint Flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetupDiEnumDeviceInfo(
+        IntPtr DeviceInfoSet,
+        uint MemberIndex,
+        ref SP_DEVINFO_DATA DeviceInfoData);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern unsafe bool SetupDiGetDeviceInstanceId(
+        IntPtr DeviceInfoSet,
+        ref SP_DEVINFO_DATA DeviceInfoData,
+        char* DeviceInstanceId,
+        uint DeviceInstanceIdSize,
+        out uint RequiredSize);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern unsafe bool SetupDiGetDeviceProperty(
+        IntPtr DeviceInfoSet,
+        ref SP_DEVINFO_DATA DeviceInfoData,
+        ref DEVPROPKEY PropertyKey,
+        out uint PropertyType,
+        byte* PropertyBuffer,
+        uint PropertyBufferSize,
+        out uint RequiredSize,
+        uint Flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
     // --- Shell Execute / Recycle Bin ---
     [StructLayout(LayoutKind.Sequential)]
     public struct SHQUERYRBINFO
@@ -739,12 +903,21 @@ public static class Win32
     public static unsafe string GetWindowTitle(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return string.Empty;
-        int len = GetWindowTextLength(hwnd);
-        if (len <= 0) return string.Empty;
-        int cap = Math.Min(len + 1, 512);
-        char* buffer = stackalloc char[cap];
-        int copied = GetWindowTextUnsafe(hwnd, buffer, cap);
+        char* buffer = stackalloc char[256];
+        int copied = GetWindowTextUnsafe(hwnd, buffer, 256);
         return copied > 0 ? new string(buffer, 0, copied) : string.Empty;
+    }
+
+    internal static unsafe string GetWindowTitleReuse(IntPtr hwnd, string? previous)
+    {
+        if (hwnd == IntPtr.Zero) return string.Empty;
+        char* buffer = stackalloc char[256];
+        int copied = GetWindowTextUnsafe(hwnd, buffer, 256);
+        if (copied <= 0) return string.Empty;
+        ReadOnlySpan<char> span = new(buffer, copied);
+        if (previous != null && span.SequenceEqual(previous.AsSpan()))
+            return previous;
+        return new string(span);
     }
 
     public static unsafe string GetWindowClassName(IntPtr hwnd)
@@ -753,6 +926,32 @@ public static class Win32
         char* buffer = stackalloc char[256];
         int copied = GetClassNameUnsafe(hwnd, buffer, 256);
         return copied > 0 ? new string(buffer, 0, copied) : string.Empty;
+    }
+
+    internal static unsafe bool IsDesktopWindowClass(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        char* buffer = stackalloc char[64];
+        int copied = GetClassNameUnsafe(hwnd, buffer, 64);
+        if (copied <= 0) return false;
+        ReadOnlySpan<char> cls = new(buffer, copied);
+        return cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+               cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static unsafe bool IsIgnoredShellClass(IntPtr hwnd, bool includeCoreWindow)
+    {
+        if (hwnd == IntPtr.Zero) return true;
+        char* buffer = stackalloc char[64];
+        int copied = GetClassNameUnsafe(hwnd, buffer, 64);
+        if (copied <= 0) return false;
+        ReadOnlySpan<char> cls = new(buffer, copied);
+        if (cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+            cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
+            cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+            cls.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return includeCoreWindow && cls.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase);
     }
 
     public static void MakeToolWindow(IntPtr hwnd)

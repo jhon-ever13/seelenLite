@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using SeelenLite.Models;
+using SeelenLite.Services;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace SeelenLite.Views;
@@ -11,38 +12,113 @@ namespace SeelenLite.Views;
 public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
+    private readonly WindowTrackerService _tracker;
+    private readonly WindowManagerService _windowManager;
     private readonly Action _onSettingsChanged;
     private readonly Action _exitApp;
     private readonly DispatcherTimer _ramTimer;
     private bool _loading = true;
 
-    public SettingsWindow(AppSettings settings, Action onSettingsChanged, Action exitApp)
+    public SettingsWindow(
+        AppSettings settings,
+        WindowTrackerService tracker,
+        WindowManagerService windowManager,
+        Action onSettingsChanged,
+        Action exitApp)
     {
         InitializeComponent();
         _settings = settings;
+        _tracker = tracker;
+        _windowManager = windowManager;
         _onSettingsChanged = onSettingsChanged;
         _exitApp = exitApp;
 
         LoadFromSettings();
 
-        _ramTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-        _ramTimer.Tick += (_, _) => UpdateRamUsage();
-        Loaded += (_, _) =>
+        _ramTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            Native.Win32.EnableDarkTitleBar(hwnd);
-            Native.Win32.SetRoundedCorners(hwnd);
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _ramTimer.Tick += OnRamTimerTick;
+        Loaded += OnLoaded;
+        StateChanged += OnStateChanged;
+        IsVisibleChanged += OnIsVisibleChanged;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        Native.Win32.EnableDarkTitleBar(hwnd);
+        Native.Win32.SetRoundedCorners(hwnd);
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
             UpdateRamUsage();
             _ramTimer.Start();
-        };
-        Closed += (_, _) => _ramTimer.Stop();
+        }
+    }
+
+    private void OnRamTimerTick(object? sender, EventArgs e)
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            _ramTimer.Stop();
+            return;
+        }
+        UpdateRamUsage();
+    }
+
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            _ramTimer.Stop();
+        }
+        else if (IsVisible && IsLoaded)
+        {
+            UpdateRamUsage();
+            _ramTimer.Start();
+        }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false)
+        {
+            _ramTimer.Stop();
+        }
+        else if (IsLoaded && WindowState != WindowState.Minimized)
+        {
+            UpdateRamUsage();
+            _ramTimer.Start();
+        }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        _ramTimer.Stop();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _ramTimer.Stop();
+        _ramTimer.Tick -= OnRamTimerTick;
+        Loaded -= OnLoaded;
+        StateChanged -= OnStateChanged;
+        IsVisibleChanged -= OnIsVisibleChanged;
+        PinnedAppsList.ItemsSource = null;
+        base.OnClosed(e);
     }
 
     private void UpdateRamUsage()
     {
+        if (!IsVisible || WindowState == WindowState.Minimized)
+            return;
+
         using var proc = Process.GetCurrentProcess();
-        double mb = proc.WorkingSet64 / (1024.0 * 1024.0);
-        RamBadgeText.Text = $"RAM actual: {mb:F1} MB";
+        double wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+        double privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+        RamBadgeText.Text = $"RAM: {wsMb:F1} MB (Priv: {privMb:F0} MB)";
     }
 
     private void LoadFromSettings()
@@ -83,6 +159,14 @@ public partial class SettingsWindow : Window
             ModPowerCheck.IsChecked = _settings.ShowPower;
             ModNotifCheck.IsChecked = _settings.ShowNotifications;
 
+            SelectComboByTag(CornerStyleCombo, _settings.WindowCornerStyle);
+            ActiveBorderCheck.IsChecked = _settings.EnableActiveWindowBorder;
+            SelectComboByTag(BorderColorCombo, _settings.ActiveBorderColor);
+            TilingGapSlider.Value = _settings.TilingGap;
+            SelectComboByTag(WallpaperFitCombo, _settings.WallpaperFit);
+            if (!string.IsNullOrWhiteSpace(_settings.WallpaperFolder))
+                WallpaperStatusText.Text = $"Carpeta activa: {_settings.WallpaperFolder}";
+
             RefreshPinnedList();
             UpdateLabels();
         }
@@ -90,6 +174,19 @@ public partial class SettingsWindow : Window
         {
             _loading = false;
         }
+    }
+
+    private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string tag)
+    {
+        foreach (ComboBoxItem item in combo.Items)
+        {
+            if ((item.Tag as string) == tag)
+            {
+                combo.SelectedItem = item;
+                return;
+            }
+        }
+        if (combo.Items.Count > 0) combo.SelectedIndex = 0;
     }
 
     private void RefreshPinnedList()
@@ -104,6 +201,7 @@ public partial class SettingsWindow : Window
         DockOpacityLabel.Text = $"Opacidad del Dock: {(int)Math.Round(DockOpacitySlider.Value * 100)}%";
         DockSizeLabel.Text = $"Tamaño de íconos del Dock: {(int)DockSizeSlider.Value} px";
         DockZoomLabel.Text = $"Intensidad de lupa (hover): {DockZoomSlider.Value:F2}x";
+        TilingGapLabel.Text = $"Espacio entre ventanas en mosaico (Gap): {(int)TilingGapSlider.Value} px";
     }
 
     private void AnySettingChanged(object sender, RoutedEventArgs e)
@@ -136,9 +234,62 @@ public partial class SettingsWindow : Window
         _settings.ShowPower = ModPowerCheck.IsChecked == true;
         _settings.ShowNotifications = ModNotifCheck.IsChecked == true;
 
+        if (CornerStyleCombo.SelectedItem is ComboBoxItem cornerItem && cornerItem.Tag is string cornerTag)
+            _settings.WindowCornerStyle = cornerTag;
+        _settings.EnableActiveWindowBorder = ActiveBorderCheck.IsChecked == true;
+        if (BorderColorCombo.SelectedItem is ComboBoxItem borderItem && borderItem.Tag is string borderTag)
+            _settings.ActiveBorderColor = borderTag;
+        _settings.TilingGap = (int)Math.Round(TilingGapSlider.Value);
+        if (WallpaperFitCombo.SelectedItem is ComboBoxItem fitItem && fitItem.Tag is string fitTag)
+            _settings.WallpaperFit = fitTag;
+
         UpdateLabels();
         _settings.Save();
         _onSettingsChanged();
+    }
+
+    private void TileNow_Click(object sender, RoutedEventArgs e)
+    {
+        _windowManager.TileAllVisibleWindows(_tracker, _settings.TilingGap, gridMode: false);
+    }
+
+    private void TileGridNow_Click(object sender, RoutedEventArgs e)
+    {
+        _windowManager.TileAllVisibleWindows(_tracker, _settings.TilingGap, gridMode: true);
+    }
+
+    private void PickWallpaper_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Selecciona una imagen para tu fondo de pantalla",
+            Filter = "Imágenes (*.jpg;*.jpeg;*.png;*.bmp;*.webp)|*.jpg;*.jpeg;*.png;*.bmp;*.webp|Todos los archivos (*.*)|*.*"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            string file = dlg.FileName;
+            string? folder = Path.GetDirectoryName(file);
+            if (!string.IsNullOrEmpty(folder))
+                _settings.WallpaperFolder = folder;
+
+            _settings.Save();
+            if (WindowManagerService.ApplyWallpaper(file, _settings.WallpaperFit))
+                WallpaperStatusText.Text = $"Fondo aplicado: {Path.GetFileName(file)}";
+        }
+    }
+
+    private void NextWallpaper_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.WallpaperFolder) || !Directory.Exists(_settings.WallpaperFolder))
+        {
+            PickWallpaper_Click(sender, e);
+            return;
+        }
+
+        string? applied = _windowManager.NextWallpaperFromFolder(_settings.WallpaperFolder, _settings.WallpaperFit);
+        if (!string.IsNullOrEmpty(applied))
+            WallpaperStatusText.Text = $"Fondo aplicado: {Path.GetFileName(applied)}";
     }
 
     private void AddPinnedApp_Click(object sender, RoutedEventArgs e)

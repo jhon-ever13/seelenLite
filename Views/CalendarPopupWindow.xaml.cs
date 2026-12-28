@@ -41,6 +41,10 @@ public partial class CalendarPopupWindow : Window
     private static readonly Brush OtherMonthFgBrush = CreateFrozenSolid(Color.FromArgb(92, 158, 168, 196));
 
     private static readonly CubicEase EaseOut = CreateFrozenEase();
+    private static readonly DoubleAnimation OpenFadeAnim = CreateFrozenAnim(0, 1);
+    private static readonly DoubleAnimation OpenSlideAnim = CreateFrozenAnim(-4, 0);
+
+    public event Action? PopupHidden;
 
     private readonly Border[] _dayCells = new Border[42];
     private readonly TextBlock[] _dayLabels = new TextBlock[42];
@@ -48,8 +52,11 @@ public partial class CalendarPopupWindow : Window
 
     private DateTime _displayMonth;
     private DateTime _selectedDate;
+    private DateTime _lastHeaderDate = DateTime.MinValue;
     private DateTime _lastClosedAt = DateTime.MinValue;
     private IntPtr _hwnd;
+    private bool _isClosing;
+    private bool _isProgrammaticHide;
 
     public CalendarPopupWindow(AppSettings settings)
     {
@@ -60,25 +67,14 @@ public partial class CalendarPopupWindow : Window
 
         InitializeCalendarCells();
 
-        _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _tickTimer.Tick += (_, _) => UpdateClockHeader();
+        _tickTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _tickTimer.Tick += OnTickTimer;
 
         Loaded += OnLoaded;
-        Closing += (_, _) => _tickTimer.Stop();
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-            {
-                _tickTimer.Stop();
-                Hide();
-            }
-        };
-        Deactivated += (_, _) =>
-        {
-            _lastClosedAt = DateTime.UtcNow;
-            _tickTimer.Stop();
-            Hide();
-        };
+        IsVisibleChanged += OnIsVisibleChanged;
     }
 
     private static SolidColorBrush CreateFrozenSolid(Color color)
@@ -102,11 +98,106 @@ public partial class CalendarPopupWindow : Window
         return ease;
     }
 
+    private static DoubleAnimation CreateFrozenAnim(double from, double to)
+    {
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = EaseOut,
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(anim, 30);
+        anim.Freeze();
+        return anim;
+    }
+
+    private void OnTickTimer(object? sender, EventArgs e)
+    {
+        if (!IsVisible)
+        {
+            _tickTimer.Stop();
+            return;
+        }
+        UpdateClockHeader();
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32.MakeToolWindow(_hwnd);
         PositionWindow();
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape)
+        {
+            HidePopup();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        if (_isClosing || _isProgrammaticHide || !IsVisible)
+            return;
+
+        _lastClosedAt = DateTime.UtcNow;
+        HidePopup();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.OldValue is true && e.NewValue is false)
+        {
+            _tickTimer.Stop();
+            StopAnimations();
+            if (!_isClosing)
+                PopupHidden?.Invoke();
+        }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        _isClosing = true;
+        _tickTimer.Stop();
+        StopAnimations();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _tickTimer.Stop();
+        _tickTimer.Tick -= OnTickTimer;
+        Loaded -= OnLoaded;
+        IsVisibleChanged -= OnIsVisibleChanged;
+        DaysGrid.Children.Clear();
+        Array.Clear(_dayCells);
+        Array.Clear(_dayLabels);
+        PopupHidden = null;
+        base.OnClosed(e);
+    }
+
+    private void HidePopup()
+    {
+        _tickTimer.Stop();
+        if (!IsVisible) return;
+        _isProgrammaticHide = true;
+        try
+        {
+            Hide();
+        }
+        finally
+        {
+            _isProgrammaticHide = false;
+        }
+    }
+
+    private void StopAnimations()
+    {
+        BeginAnimation(OpacityProperty, null);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
     }
 
     private void PositionWindow()
@@ -119,8 +210,7 @@ public partial class CalendarPopupWindow : Window
     {
         if (IsVisible)
         {
-            _tickTimer.Stop();
-            Hide();
+            HidePopup();
             return;
         }
 
@@ -130,12 +220,12 @@ public partial class CalendarPopupWindow : Window
 
         _displayMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
         _selectedDate = DateTime.Today;
+        _lastHeaderDate = DateTime.MinValue;
         UpdateClockHeader();
         UpdateCalendarGrid();
         PositionWindow();
 
-        BeginAnimation(OpacityProperty, null);
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        StopAnimations();
         Opacity = 0;
         CardTransform.Y = -4;
 
@@ -146,9 +236,10 @@ public partial class CalendarPopupWindow : Window
         Activate();
         _tickTimer.Start();
 
-        var duration = TimeSpan.FromMilliseconds(140);
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, 0, duration) { EasingFunction = EaseOut });
+        Opacity = 1;
+        CardTransform.Y = 0;
+        BeginAnimation(OpacityProperty, OpenFadeAnim);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, OpenSlideAnim);
     }
 
     private void InitializeCalendarCells()
@@ -220,11 +311,15 @@ public partial class CalendarPopupWindow : Window
             BigSecondsText.Text = $":{now:ss} {suffix}";
         }
 
-        string fullDate = now.ToString("dddd, d 'de' MMMM 'de' yyyy", EsCulture);
-        FullDateText.Text = char.ToUpper(fullDate[0], EsCulture) + fullDate[1..];
+        if (now.Date != _lastHeaderDate)
+        {
+            _lastHeaderDate = now.Date;
+            string fullDate = now.ToString("dddd, d 'de' MMMM 'de' yyyy", EsCulture);
+            FullDateText.Text = char.ToUpper(fullDate[0], EsCulture) + fullDate[1..];
 
-        int week = ISOWeek.GetWeekOfYear(now);
-        WeekBadgeText.Text = $"Sem {week}";
+            int week = ISOWeek.GetWeekOfYear(now);
+            WeekBadgeText.Text = $"Sem {week}";
+        }
     }
 
     private void UpdateCalendarGrid()

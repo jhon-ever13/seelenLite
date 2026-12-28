@@ -12,6 +12,10 @@
       }
     ],
     "configProperties": {
+      "System.GC.Concurrent": false,
+      "System.GC.Server": false,
+      "System.GC.DynamicAdaptationMode": 1,
+      "System.GC.RetainVM": false,
       "System.Reflection.Metadata.MetadataUpdater.IsSupported": false,
       "System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization": false,
       "System.Runtime.TieredCompilation": true,

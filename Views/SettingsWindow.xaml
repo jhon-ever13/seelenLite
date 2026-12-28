@@ -214,21 +214,30 @@
                                    IsOpen="{TemplateBinding IsDropDownOpen}"
                                    AllowsTransparency="True"
                                    Focusable="False"
-                                   PopupAnimation="Slide"
-                                   VerticalOffset="4">
-                                <Border MinWidth="{TemplateBinding ActualWidth}"
-                                        MaxHeight="220"
-                                        Background="#F2161C29"
-                                        BorderBrush="#48FFFFFF"
-                                        BorderThickness="1"
-                                        CornerRadius="10"
-                                        Padding="4">
-                                    <Border.Effect>
-                                        <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.5"/>
-                                    </Border.Effect>
-                                    <ScrollViewer SnapsToDevicePixels="True">
-                                        <StackPanel IsItemsHost="True"/>
-                                    </ScrollViewer>
+                                   PopupAnimation="None"
+                                   HorizontalOffset="-3"
+                                   VerticalOffset="2">
+                                <!-- Zero-shader layered outer shadow -->
+                                <Border Background="#22000000"
+                                        CornerRadius="13"
+                                        Padding="1.5,1,1.5,2.5"
+                                        Margin="0,0,0,4"
+                                        SnapsToDevicePixels="True">
+                                    <Border Background="#42000000"
+                                            CornerRadius="11.5"
+                                            Padding="1.5,1,1.5,1.5">
+                                        <Border MinWidth="{TemplateBinding ActualWidth}"
+                                                MaxHeight="220"
+                                                Background="#F2161C29"
+                                                BorderBrush="#48FFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="4">
+                                            <ScrollViewer SnapsToDevicePixels="True">
+                                                <StackPanel IsItemsHost="True"/>
+                                            </ScrollViewer>
+                                        </Border>
+                                    </Border>
                                 </Border>
                             </Popup>
                         </Grid>
@@ -407,7 +416,16 @@
 
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,16">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
                 <Border Width="40" Height="40" CornerRadius="11" Margin="0,0,12,0" BorderBrush="#4CFFFFFF" BorderThickness="1">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -417,22 +435,25 @@
                     </Border.Background>
                     <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Foreground="#EBF3FF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <StackPanel VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="SeelenLite" FontFamily="Segoe UI" FontWeight="Bold" FontSize="21" Foreground="#FFFFFF"/>
-                    <TextBlock Text="Barra superior glassmorphism, controles macOS y Dock ligero" FontSize="12" Foreground="#9AA7C2"/>
+                    <TextBlock Text="Barra superior glassmorphism, controles macOS y Dock ligero" FontSize="12" Foreground="#9AA7C2" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-            </StackPanel>
+            </Grid>
 
-            <Border HorizontalAlignment="Right"
+            <Border Grid.Column="1"
+                    HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Background="#1D2638"
                     BorderBrush="#4294E2D5"
                     BorderThickness="1"
                     CornerRadius="12"
-                    Padding="11,6">
+                    Padding="10,5.5"
+                    Margin="10,0,0,0"
+                    ToolTip="Working Set (RAM física) y Private Bytes (memoria privada del proceso)">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="#94E2D5" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="RamBadgeText" Text="RAM: -- MB" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" FontWeight="SemiBold" Foreground="#A8EDE2" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="RamBadgeText" Text="RAM: -- MB (Priv: -- MB)" FontFamily="Cascadia Mono, Consolas" FontSize="11" FontWeight="SemiBold" Foreground="#A8EDE2" VerticalAlignment="Center"/>
                 </StackPanel>
             </Border>
         </Grid>
@@ -524,6 +545,82 @@
                             <Button Content="+ Agregar aplicación (.exe)" Style="{StaticResource ActionButton}" Click="AddPinnedApp_Click" Margin="0,0,8,0"/>
                             <Button Content="Quitar seleccionada" Style="{StaticResource ActionButton}" Click="RemovePinnedApp_Click"/>
                         </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Ventanas, Mosaico y Fondo de pantalla -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Border Width="22" Height="22" CornerRadius="6" Background="#28A6E3A1" Margin="0,0,8,0">
+                                <TextBlock Text="&#xE737;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="#A6E3A1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Ventanas, Mosaico y Fondo de pantalla" FontWeight="SemiBold" FontSize="14.5" Foreground="#C8F2C4" VerticalAlignment="Center"/>
+                        </StackPanel>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="175"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Esquinas de ventanas:" VerticalAlignment="Center" Foreground="#CFD8EA" FontSize="12.5"/>
+                            <ComboBox x:Name="CornerStyleCombo" Grid.Column="1" SelectionChanged="AnySettingChanged">
+                                <ComboBoxItem Content="Redondeadas (estilo macOS)" Tag="Round"/>
+                                <ComboBoxItem Content="Redondeadas suaves" Tag="RoundSmall"/>
+                                <ComboBoxItem Content="Rectas (cuadradas)" Tag="Square"/>
+                                <ComboBoxItem Content="Predeterminado de Windows" Tag="Default"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <CheckBox x:Name="ActiveBorderCheck" Content="Resaltar ventana activa con borde de color" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
+
+                        <Grid Margin="0,4,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="175"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Color del borde activo:" VerticalAlignment="Center" Foreground="#CFD8EA" FontSize="12.5"/>
+                            <ComboBox x:Name="BorderColorCombo" Grid.Column="1" SelectionChanged="AnySettingChanged">
+                                <ComboBoxItem Content="Automático según tema" Tag="Auto"/>
+                                <ComboBoxItem Content="Azul Cian (#38BDF8)" Tag="Cyan"/>
+                                <ComboBoxItem Content="Lavanda (#CBA6F7)" Tag="Lavender"/>
+                                <ComboBoxItem Content="Menta (#94E2D5)" Tag="Mint"/>
+                                <ComboBoxItem Content="Rosa (#F38BA8)" Tag="Rose"/>
+                                <ComboBoxItem Content="Blanco sutil" Tag="White"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <TextBlock x:Name="TilingGapLabel" Text="Espacio entre ventanas en mosaico (Gap): 10 px" Foreground="#CFD8EA" FontSize="12.5" Margin="0,4,0,4"/>
+                        <Slider x:Name="TilingGapSlider" Minimum="0" Maximum="24" TickFrequency="2" IsSnapToTickEnabled="True" ValueChanged="AnySettingChanged"/>
+
+                        <TextBlock Text="Atajos rápidos: Alt+Shift+←/→ (mitades), Alt+Shift+C (centrar), Alt+Shift+T (mosaico) o clic derecho en 🟢." Foreground="#8E9BB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,8"/>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Button Content="Organizar en mosaico ahora" Style="{StaticResource ActionButton}" Click="TileNow_Click" Margin="0,0,8,0"/>
+                            <Button Content="Organizar en cuadrícula (2×2)" Style="{StaticResource ActionButton}" Click="TileGridNow_Click"/>
+                        </StackPanel>
+
+                        <Border Height="1" Background="#20FFFFFF" Margin="0,0,0,10"/>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="175"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Ajuste del fondo:" VerticalAlignment="Center" Foreground="#CFD8EA" FontSize="12.5"/>
+                            <ComboBox x:Name="WallpaperFitCombo" Grid.Column="1" SelectionChanged="AnySettingChanged">
+                                <ComboBoxItem Content="Rellenar pantalla" Tag="Fill"/>
+                                <ComboBoxItem Content="Ajustar sin recortar" Tag="Fit"/>
+                                <ComboBoxItem Content="Centrar" Tag="Center"/>
+                                <ComboBoxItem Content="Expandir (multi-monitor)" Tag="Span"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Elegir fondo de pantalla..." Style="{StaticResource ActionButton}" Click="PickWallpaper_Click" Margin="0,0,8,0"/>
+                            <Button Content="Siguiente fondo de carpeta" Style="{StaticResource ActionButton}" Click="NextWallpaper_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="WallpaperStatusText" Text="" Foreground="#8E9BB8" FontSize="11" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
 

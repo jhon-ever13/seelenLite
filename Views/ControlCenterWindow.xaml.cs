@@ -22,6 +22,10 @@ public partial class ControlCenterWindow : Window
     private static readonly Brush InactiveSubFg = CreateFrozen(Color.FromRgb(142, 157, 184));
 
     private static readonly CubicEase EaseOut = CreateFrozenEase();
+    private static readonly DoubleAnimation OpenFadeAnim = CreateFrozenAnim(0, 1);
+    private static readonly DoubleAnimation OpenSlideAnim = CreateFrozenAnim(-4, 0);
+
+    public event Action? PopupHidden;
 
     private readonly Action _openSettings;
     private readonly Action _exitApp;
@@ -29,6 +33,8 @@ public partial class ControlCenterWindow : Window
     private bool _brightnessSupported;
     private DateTime _lastClosedAt = DateTime.MinValue;
     private IntPtr _hwnd;
+    private bool _isClosing;
+    private bool _isProgrammaticHide;
 
     public ControlCenterWindow(Action openSettings, Action exitApp)
     {
@@ -37,16 +43,7 @@ public partial class ControlCenterWindow : Window
         _exitApp = exitApp;
 
         Loaded += OnLoaded;
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-                Hide();
-        };
-        Deactivated += (_, _) =>
-        {
-            _lastClosedAt = DateTime.UtcNow;
-            Hide();
-        };
+        IsVisibleChanged += OnIsVisibleChanged;
     }
 
     private static SolidColorBrush CreateFrozen(Color color)
@@ -63,11 +60,88 @@ public partial class ControlCenterWindow : Window
         return ease;
     }
 
+    private static DoubleAnimation CreateFrozenAnim(double from, double to)
+    {
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = EaseOut,
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(anim, 30);
+        anim.Freeze();
+        return anim;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32.MakeToolWindow(_hwnd);
         PositionWindow();
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape)
+        {
+            HidePopup();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        if (_isClosing || _isProgrammaticHide || !IsVisible)
+            return;
+
+        _lastClosedAt = DateTime.UtcNow;
+        HidePopup();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.OldValue is true && e.NewValue is false)
+        {
+            StopAnimations();
+            if (!_isClosing)
+                PopupHidden?.Invoke();
+        }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        _isClosing = true;
+        StopAnimations();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Loaded -= OnLoaded;
+        IsVisibleChanged -= OnIsVisibleChanged;
+        PopupHidden = null;
+        base.OnClosed(e);
+    }
+
+    private void HidePopup()
+    {
+        if (!IsVisible) return;
+        _isProgrammaticHide = true;
+        try
+        {
+            Hide();
+        }
+        finally
+        {
+            _isProgrammaticHide = false;
+        }
+    }
+
+    private void StopAnimations()
+    {
+        BeginAnimation(OpacityProperty, null);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
     }
 
     public void PositionWindow()
@@ -80,7 +154,7 @@ public partial class ControlCenterWindow : Window
     {
         if (IsVisible)
         {
-            Hide();
+            HidePopup();
             return;
         }
 
@@ -90,8 +164,7 @@ public partial class ControlCenterWindow : Window
         RefreshState();
         PositionWindow();
 
-        BeginAnimation(OpacityProperty, null);
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        StopAnimations();
         Opacity = 0;
         CardTransform.Y = -4;
 
@@ -101,9 +174,10 @@ public partial class ControlCenterWindow : Window
         Win32.EnsureTopmost(_hwnd);
         Activate();
 
-        var duration = TimeSpan.FromMilliseconds(140);
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, 0, duration) { EasingFunction = EaseOut });
+        Opacity = 1;
+        CardTransform.Y = 0;
+        BeginAnimation(OpacityProperty, OpenFadeAnim);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, OpenSlideAnim);
     }
 
     private void RefreshState()
@@ -126,6 +200,24 @@ public partial class ControlCenterWindow : Window
             // Dark mode tile highlight
             bool isDark = SystemStatusService.IsWindowsDarkMode();
             UpdateDarkModeTile(isDark);
+
+            // Live Bluetooth tile status + connected device battery %
+            var bt = SystemStatusService.GetBluetoothSummary(forceRefresh: true);
+            TileBluetooth.Style = (Style)FindResource(bt.ConnectedCount > 0 ? "ActiveTileButton" : "TileButton");
+            if (bt.ConnectedCount > 0)
+            {
+                BluetoothTileStatusText.Text = bt.PrimaryBatteryPercent.HasValue
+                    ? $"{bt.PrimaryDeviceName} · {bt.PrimaryBatteryPercent.Value}%"
+                    : bt.PrimaryDeviceName;
+                BluetoothTileStatusText.Foreground = ActiveSubFg;
+            }
+            else
+            {
+                BluetoothTileStatusText.Text = bt.TotalPairedCount > 0
+                    ? $"{bt.TotalPairedCount} emparejados"
+                    : "Sin conectar";
+                BluetoothTileStatusText.Foreground = InactiveSubFg;
+            }
 
             // Live Network tile highlight (O(1) cached read)
             var net = SystemStatusService.GetNetworkDetails(forceRefresh: false);
@@ -170,25 +262,25 @@ public partial class ControlCenterWindow : Window
 
     private void Bluetooth_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         Win32.LaunchUri("ms-settings:bluetooth");
     }
 
     private void Wifi_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         Win32.LaunchUri("ms-availablenetworks:");
     }
 
     private void Hotspot_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         Win32.LaunchUri("ms-settings:network-mobilehotspot");
     }
 
     private void Hdr_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         Win32.LaunchUri("ms-settings:display");
     }
 
@@ -200,7 +292,7 @@ public partial class ControlCenterWindow : Window
 
     private void NightLight_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         Win32.LaunchUri("ms-settings:nightlight");
     }
 
@@ -244,7 +336,7 @@ public partial class ControlCenterWindow : Window
 
     private void Settings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HidePopup();
         _openSettings();
     }
 
@@ -253,27 +345,27 @@ public partial class ControlCenterWindow : Window
         var menu = new ContextMenu();
 
         var miLock = new MenuItem { Header = "Bloquear" };
-        miLock.Click += (_, _) => { Hide(); Win32.LockWorkStation(); };
+        miLock.Click += (_, _) => { HidePopup(); Win32.LockWorkStation(); };
 
         var miSleep = new MenuItem { Header = "Suspender" };
-        miSleep.Click += (_, _) => { Hide(); Win32.SetSuspendState(false, false, false); };
+        miSleep.Click += (_, _) => { HidePopup(); Win32.SetSuspendState(false, false, false); };
 
         var miRestart = new MenuItem { Header = "Reiniciar equipo" };
         miRestart.Click += (_, _) =>
         {
-            Hide();
+            HidePopup();
             Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false });
         };
 
         var miShutdown = new MenuItem { Header = "Apagar equipo" };
         miShutdown.Click += (_, _) =>
         {
-            Hide();
+            HidePopup();
             Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false });
         };
 
         var miExit = new MenuItem { Header = "Salir de SeelenLite (restaurar barra)" };
-        miExit.Click += (_, _) => { Hide(); _exitApp(); };
+        miExit.Click += (_, _) => { HidePopup(); _exitApp(); };
 
         menu.Items.Add(miLock);
         menu.Items.Add(miSleep);

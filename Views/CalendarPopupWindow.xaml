@@ -9,7 +9,8 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Width="332"
-        SizeToContent="Height">
+        SizeToContent="Height"
+        UseLayoutRounding="True">
 
     <Window.Resources>
         <LinearGradientBrush x:Key="GlassSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
@@ -80,19 +81,24 @@
         </Style>
     </Window.Resources>
 
-    <Border x:Name="CardBorder"
-            Background="{StaticResource GlassSurfaceBrush}"
-            BorderBrush="{StaticResource GlassRimBrush}"
-            BorderThickness="1"
-            CornerRadius="16"
-            Margin="10,4,10,14"
+    <!-- Zero-shader layered outer shadow (zero VRAM/CPU blur shader cost) -->
+    <Border Margin="6,4,6,8"
+            Background="#22000000"
+            CornerRadius="19.5"
+            Padding="2,1,2,3"
             SnapsToDevicePixels="True">
         <Border.RenderTransform>
             <TranslateTransform x:Name="CardTransform" Y="0"/>
         </Border.RenderTransform>
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" Direction="270" BlurRadius="24" ShadowDepth="6" Opacity="0.62"/>
-        </Border.Effect>
+        <Border Background="#42000000"
+                CornerRadius="17.5"
+                Padding="2,1,2,2">
+            <Border x:Name="CardBorder"
+                    Background="{StaticResource GlassSurfaceBrush}"
+                    BorderBrush="{StaticResource GlassRimBrush}"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    SnapsToDevicePixels="True">
 
         <Grid>
             <!-- Subtle top specular highlight rim -->
@@ -231,5 +237,7 @@
                 </Border>
             </StackPanel>
         </Grid>
+            </Border>
+        </Border>
     </Border>
 </Window>

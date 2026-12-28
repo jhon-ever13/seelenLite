@@ -71,6 +71,10 @@ public partial class QuickFlyoutWindow : Window
     private static readonly Brush MutedTextFg = CreateFrozen(Color.FromRgb(142, 157, 184));
 
     private static readonly CubicEase EaseOut = CreateFrozenEase();
+    private static readonly DoubleAnimation OpenFadeAnim = CreateFrozenAnim(0, 1);
+    private static readonly DoubleAnimation OpenSlideAnim = CreateFrozenAnim(-4, 0);
+
+    public event Action? PopupHidden;
 
     private QuickFlyoutMode _activeMode = QuickFlyoutMode.Volume;
     private QuickFlyoutMode? _lastClosedMode;
@@ -78,6 +82,8 @@ public partial class QuickFlyoutWindow : Window
     private IntPtr _targetForegroundHwnd;
     private IntPtr _hwnd;
     private bool _suppressEvents = true;
+    private bool _isClosing;
+    private bool _isProgrammaticHide;
 
     public QuickFlyoutWindow(SystemStatusService statusService)
     {
@@ -85,17 +91,7 @@ public partial class QuickFlyoutWindow : Window
         _ = statusService;
 
         Loaded += OnLoaded;
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-                Hide();
-        };
-        Deactivated += (_, _) =>
-        {
-            _lastClosedAt = DateTime.UtcNow;
-            _lastClosedMode = _activeMode;
-            Hide();
-        };
+        IsVisibleChanged += OnIsVisibleChanged;
     }
 
     private static SolidColorBrush CreateFrozen(Color color)
@@ -112,10 +108,97 @@ public partial class QuickFlyoutWindow : Window
         return ease;
     }
 
+    private static DoubleAnimation CreateFrozenAnim(double from, double to)
+    {
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = EaseOut,
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(anim, 30);
+        anim.Freeze();
+        return anim;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32.MakeToolWindow(_hwnd);
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape)
+        {
+            HideFlyout();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        if (_isClosing || _isProgrammaticHide || !IsVisible)
+            return;
+
+        _lastClosedAt = DateTime.UtcNow;
+        _lastClosedMode = _activeMode;
+        HideFlyout();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.OldValue is true && e.NewValue is false)
+        {
+            StopAnimations();
+            ClearDynamicPanels();
+            if (!_isClosing)
+                PopupHidden?.Invoke();
+        }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        _isClosing = true;
+        StopAnimations();
+        ClearDynamicPanels();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Loaded -= OnLoaded;
+        IsVisibleChanged -= OnIsVisibleChanged;
+        PopupHidden = null;
+        base.OnClosed(e);
+    }
+
+    private void HideFlyout()
+    {
+        if (!IsVisible) return;
+        _isProgrammaticHide = true;
+        try
+        {
+            Hide();
+        }
+        finally
+        {
+            _isProgrammaticHide = false;
+        }
+    }
+
+    private void StopAnimations()
+    {
+        BeginAnimation(OpacityProperty, null);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
+    }
+
+    private void ClearDynamicPanels()
+    {
+        KeyboardListPanel.Children.Clear();
+        BluetoothListPanel.Children.Clear();
+        PowerPlansPanel.Children.Clear();
     }
 
     public void ToggleFlyout(QuickFlyoutMode mode, double anchorCenterX)
@@ -127,7 +210,7 @@ public partial class QuickFlyoutWindow : Window
         {
             if (_activeMode == mode)
             {
-                Hide();
+                HideFlyout();
                 return;
             }
 
@@ -149,12 +232,12 @@ public partial class QuickFlyoutWindow : Window
 
     private void ShowMode(QuickFlyoutMode mode, double anchorCenterX)
     {
+        ClearDynamicPanels();
         SwitchVisiblePanel(mode);
         PopulateMode(mode);
         PositionWindow(anchorCenterX);
 
-        BeginAnimation(OpacityProperty, null);
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        StopAnimations();
         Opacity = 0;
         CardTransform.Y = -4;
 
@@ -167,9 +250,10 @@ public partial class QuickFlyoutWindow : Window
         Win32.EnsureTopmost(_hwnd);
         Activate();
 
-        var duration = TimeSpan.FromMilliseconds(140);
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut });
-        CardTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, 0, duration) { EasingFunction = EaseOut });
+        Opacity = 1;
+        CardTransform.Y = 0;
+        BeginAnimation(OpacityProperty, OpenFadeAnim);
+        CardTransform.BeginAnimation(TranslateTransform.YProperty, OpenSlideAnim);
     }
 
     private void PositionWindow(double anchorCenterX)
@@ -365,7 +449,7 @@ public partial class QuickFlyoutWindow : Window
 
     private void OpenLanguageSettings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:regionlanguage");
     }
 
@@ -442,43 +526,96 @@ public partial class QuickFlyoutWindow : Window
                 Foreground = PrimaryTextFg,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
+
+            string subText;
+            if (dev.Connected && dev.BatteryPercent.HasValue)
+            {
+                subText = string.IsNullOrWhiteSpace(dev.Address)
+                    ? "Conectado"
+                    : $"Conectado · {dev.Address}";
+            }
+            else if (!dev.Connected && dev.BatteryPercent.HasValue)
+            {
+                subText = $"Última batería: {dev.BatteryPercent.Value}%";
+            }
+            else
+            {
+                subText = string.IsNullOrWhiteSpace(dev.Address)
+                    ? (dev.Connected ? "Dispositivo activo" : "Dispositivo guardado")
+                    : dev.Address;
+            }
+
             infoStack.Children.Add(new TextBlock
             {
-                Text = string.IsNullOrWhiteSpace(dev.Address)
-                    ? (dev.Connected ? "Dispositivo activo" : "Dispositivo guardado")
-                    : dev.Address,
-                FontFamily = MonoFont,
-                FontSize = 10,
+                Text = subText,
+                FontFamily = (!dev.Connected && dev.BatteryPercent.HasValue) ? UiFont : MonoFont,
+                FontSize = (!dev.Connected && dev.BatteryPercent.HasValue) ? 10.5 : 10,
                 Foreground = MutedTextFg,
-                Margin = new Thickness(0, 1, 0, 0)
+                Margin = new Thickness(0, 1, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
             Grid.SetColumn(infoStack, 1);
 
             var badgeContent = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            if (dev.Connected)
+            Brush statusBg;
+            Brush statusBorder;
+
+            if (dev.Connected && dev.BatteryPercent.HasValue)
             {
-                badgeContent.Children.Add(new Ellipse
+                int pct = dev.BatteryPercent.Value;
+                Brush batFg = pct <= 20 ? RoseFg : (pct <= 49 ? PeachFg : GreenFg);
+                statusBg = pct <= 20 ? RoseBadgeBg : (pct <= 49 ? PeachBadgeBg : GreenPillBg);
+                statusBorder = pct <= 20 ? RoseBadgeBorder : (pct <= 49 ? PeachBadgeBorder : GreenPillBorder);
+
+                badgeContent.Children.Add(new TextBlock
                 {
-                    Width = 5.5,
-                    Height = 5.5,
-                    Fill = GreenFg,
+                    Text = GetBatteryLevelGlyph(pct),
+                    FontFamily = IconFont,
+                    FontSize = 12,
+                    Foreground = batFg,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 5, 0)
                 });
+                badgeContent.Children.Add(new TextBlock
+                {
+                    Text = $"{pct}%",
+                    FontFamily = MonoFont,
+                    FontWeight = FontWeights.Bold,
+                    FontSize = 11,
+                    Foreground = batFg,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
             }
-            badgeContent.Children.Add(new TextBlock
+            else
             {
-                Text = dev.Connected ? "Conectado" : "Emparejado",
-                FontFamily = UiSemiboldFont,
-                FontSize = 10.5,
-                Foreground = dev.Connected ? GreenFg : MutedTextFg,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                statusBg = dev.Connected ? GreenPillBg : NeutralPillBg;
+                statusBorder = dev.Connected ? GreenPillBorder : NeutralPillBorder;
+
+                if (dev.Connected)
+                {
+                    badgeContent.Children.Add(new Ellipse
+                    {
+                        Width = 5.5,
+                        Height = 5.5,
+                        Fill = GreenFg,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 5, 0)
+                    });
+                }
+                badgeContent.Children.Add(new TextBlock
+                {
+                    Text = dev.Connected ? "Conectado" : "Emparejado",
+                    FontFamily = UiSemiboldFont,
+                    FontSize = 10.5,
+                    Foreground = dev.Connected ? GreenFg : MutedTextFg,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
 
             var statusPill = new Border
             {
-                Background = dev.Connected ? GreenPillBg : NeutralPillBg,
-                BorderBrush = dev.Connected ? GreenPillBorder : NeutralPillBorder,
+                Background = statusBg,
+                BorderBrush = statusBorder,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(8, 3, 8, 3),
@@ -503,9 +640,16 @@ public partial class QuickFlyoutWindow : Window
         }
     }
 
+    private static string GetBatteryLevelGlyph(int percent)
+    {
+        // Segoe MDL2 / Fluent Icons horizontal battery levels E850 (0%) .. E85A (100%)
+        int step = Math.Clamp((percent + 5) / 10, 0, 10);
+        return char.ConvertFromUtf32(0xE850 + step);
+    }
+
     private void OpenBluetoothSettings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:bluetooth");
     }
 
@@ -567,13 +711,13 @@ public partial class QuickFlyoutWindow : Window
 
     private void OpenAvailableNetworks_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-availablenetworks:");
     }
 
     private void OpenNetworkSettings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:network");
     }
 
@@ -694,7 +838,7 @@ public partial class QuickFlyoutWindow : Window
 
     private void OpenSoundMixer_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:apps-volume");
     }
 
@@ -854,25 +998,25 @@ public partial class QuickFlyoutWindow : Window
 
     private void PowerLock_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LockWorkStation();
     }
 
     private void PowerSleep_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.SetSuspendState(false, false, false);
     }
 
     private void PowerRestart_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false });
     }
 
     private void PowerShutdown_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false });
     }
 
@@ -887,19 +1031,19 @@ public partial class QuickFlyoutWindow : Window
 
     private void OpenNotificationCenter_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () => Win32.SendWinKeyCombo(Win32.VK_N));
     }
 
     private void OpenFocusSettings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:quiethours");
     }
 
     private void OpenNotificationSettings_Click(object sender, MouseButtonEventArgs e)
     {
-        Hide();
+        HideFlyout();
         Win32.LaunchUri("ms-settings:notifications");
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -34,9 +35,17 @@ public partial class TopBarWindow : Window
     private static readonly SolidColorBrush CatClockBrush = CreateFrozenBrush(249, 226, 175);
     private static readonly SolidColorBrush CatKeyBrush = CreateFrozenBrush(250, 179, 135);
 
+    // Frozen Bluetooth state / battery brushes
+    private static readonly SolidColorBrush BtIdleBrush = CreateFrozenBrush(243, 139, 168);
+    private static readonly SolidColorBrush BtConnectedBrush = CreateFrozenBrush(148, 226, 213);
+    private static readonly SolidColorBrush BtBatteryGoodBrush = CreateFrozenBrush(166, 227, 161);
+    private static readonly SolidColorBrush BtBatteryMedBrush = CreateFrozenBrush(250, 179, 135);
+    private static readonly SolidColorBrush BtBatteryLowBrush = CreateFrozenBrush(243, 139, 168);
+
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
     private readonly SystemStatusService _statusService;
+    private readonly WindowManagerService _windowManager;
     private readonly Action _toggleCalendar;
     private readonly Action _toggleControlCenter;
     private readonly Action<QuickFlyoutMode, double, IntPtr> _toggleQuickFlyout;
@@ -59,13 +68,25 @@ public partial class TopBarWindow : Window
     private string _lastVolTooltip = string.Empty;
     private string _lastPowerGlyph = string.Empty;
     private string _lastPowerTooltip = string.Empty;
+    private string _lastBtText = string.Empty;
+    private string _lastBtTooltip = string.Empty;
+    private int _lastBtStateKey = -1;
     private ImageSource? _lastAppIcon;
 
     private const int EXIT_HOTKEY_ID = 9001;
+    private const int TILE_LEFT_HOTKEY_ID = 9002;
+    private const int TILE_RIGHT_HOTKEY_ID = 9003;
+    private const int TILE_FULL_HOTKEY_ID = 9004;
+    private const int TILE_CENTER_HOTKEY_ID = 9005;
+    private const int TILE_ALL_HOTKEY_ID = 9006;
     private const int WM_MOUSEACTIVATE = 0x0021;
     private HwndSource? _hwndSource;
     private uint _taskbarCreatedMsg;
     private Action? _onExplorerRestarted;
+    private IntPtr _fgEventHook;
+    private Win32.WinEventDelegate? _fgEventDelegate;
+    private int _volumeUpdatePending;
+    private bool _isClosing;
 
     public void SetExplorerRestartCallback(Action callback) => _onExplorerRestarted = callback;
 
@@ -73,6 +94,7 @@ public partial class TopBarWindow : Window
         AppSettings settings,
         WindowTrackerService tracker,
         SystemStatusService statusService,
+        WindowManagerService windowManager,
         Action toggleCalendar,
         Action toggleControlCenter,
         Action<QuickFlyoutMode, double, IntPtr> toggleQuickFlyout,
@@ -83,6 +105,7 @@ public partial class TopBarWindow : Window
         _settings = settings;
         _tracker = tracker;
         _statusService = statusService;
+        _windowManager = windowManager;
         _toggleCalendar = toggleCalendar;
         _toggleControlCenter = toggleControlCenter;
         _toggleQuickFlyout = toggleQuickFlyout;
@@ -92,12 +115,13 @@ public partial class TopBarWindow : Window
         Loaded += OnLoaded;
         Closing += OnClosing;
 
-        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _clockTimer.Tick += (_, _) => UpdateClock();
+        // Exact minute-boundary-synced clock timer (wakes strictly once per minute!)
+        _clockTimer = new DispatcherTimer();
+        _clockTimer.Tick += (_, _) => UpdateClockAndReschedule();
 
-        // Optimized poll interval backed by perf-core cached snapshot
-        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
-        _statusTimer.Tick += (_, _) => UpdateLiveInfo();
+        // Low-frequency status sync (3000ms): foreground & volume are OS event-driven; title is zero-alloc checked here
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3000) };
+        _statusTimer.Tick += (_, _) => UpdateStatusOnly();
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b, byte a = 255)
@@ -120,12 +144,29 @@ public partial class TopBarWindow : Window
         Win32.MakeToolWindow(_hwnd);
         Win32.EnsureTopmost(_hwnd);
 
-        // Register global Ctrl+Alt+Q emergency exit hotkey + Explorer restart notification
+        // Register global Ctrl+Alt+Q exit hotkey + Alt+Shift tiling hotkeys + Explorer restart notification
         _taskbarCreatedMsg = Win32.RegisterWindowMessage("TaskbarCreated");
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
         Win32.RegisterHotKey(_hwnd, EXIT_HOTKEY_ID, Win32.MOD_CONTROL | Win32.MOD_ALT, (uint)KeyInterop.VirtualKeyFromKey(Key.Q));
+        Win32.RegisterHotKey(_hwnd, TILE_LEFT_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, Win32.VK_LEFT);
+        Win32.RegisterHotKey(_hwnd, TILE_RIGHT_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, Win32.VK_RIGHT);
+        Win32.RegisterHotKey(_hwnd, TILE_FULL_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, (uint)KeyInterop.VirtualKeyFromKey(Key.Up));
+        Win32.RegisterHotKey(_hwnd, TILE_CENTER_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, (uint)KeyInterop.VirtualKeyFromKey(Key.C));
+        Win32.RegisterHotKey(_hwnd, TILE_ALL_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, (uint)KeyInterop.VirtualKeyFromKey(Key.T));
 
+        // Event-driven foreground window hook (instant updates, near-zero idle CPU)
+        _fgEventDelegate = OnForegroundWindowChanged;
+        _fgEventHook = Win32.SetWinEventHook(
+            Win32.EVENT_SYSTEM_FOREGROUND,
+            Win32.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            _fgEventDelegate,
+            0,
+            0,
+            Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
+
+        CoreAudio.SpeakerStateChanged += OnSpeakerStateChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         Left = 0;
@@ -134,17 +175,19 @@ public partial class TopBarWindow : Window
 
         RegisterAppBar();
         ApplySettings();
-        UpdateClock();
-        UpdateLiveInfo();
+        UpdateForegroundOnly();
+        UpdateStatusOnly();
+        UpdateClockAndReschedule();
 
-        _clockTimer.Start();
         _statusTimer.Start();
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
+        if (_isClosing) return;
         Dispatcher.BeginInvoke(() =>
         {
+            if (_isClosing) return;
             Left = 0;
             Top = 0;
             Width = SystemParameters.PrimaryScreenWidth;
@@ -158,13 +201,14 @@ public partial class TopBarWindow : Window
 
     public void ReassertTopBar()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero || _isClosing) return;
         Left = 0;
         Top = 0;
         Width = SystemParameters.PrimaryScreenWidth;
         UnregisterAppBar();
         RegisterAppBar();
         Win32.EnsureTopmost(_hwnd);
+        UpdateClockAndReschedule();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -175,10 +219,40 @@ public partial class TopBarWindow : Window
             if (fg != IntPtr.Zero)
                 _lastActiveHwnd = fg;
         }
-        else if (msg == Win32.WM_HOTKEY && wParam.ToInt32() == EXIT_HOTKEY_ID)
+        else if (msg == Win32.WM_HOTKEY)
         {
-            handled = true;
-            _exitApp();
+            int id = wParam.ToInt32();
+            IntPtr target = ResolveActiveTargetHwnd();
+            if (id == EXIT_HOTKEY_ID)
+            {
+                handled = true;
+                _exitApp();
+            }
+            else if (id == TILE_LEFT_HOTKEY_ID)
+            {
+                handled = true;
+                _windowManager.SnapLeft(target, _settings.TilingGap);
+            }
+            else if (id == TILE_RIGHT_HOTKEY_ID)
+            {
+                handled = true;
+                _windowManager.SnapRight(target, _settings.TilingGap);
+            }
+            else if (id == TILE_FULL_HOTKEY_ID)
+            {
+                handled = true;
+                _windowManager.SnapFullWithGap(target, _settings.TilingGap);
+            }
+            else if (id == TILE_CENTER_HOTKEY_ID)
+            {
+                handled = true;
+                _windowManager.SnapCenter(target);
+            }
+            else if (id == TILE_ALL_HOTKEY_ID)
+            {
+                handled = true;
+                _windowManager.TileAllVisibleWindows(_tracker, _settings.TilingGap);
+            }
         }
         else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
         {
@@ -187,13 +261,103 @@ public partial class TopBarWindow : Window
         return IntPtr.Zero;
     }
 
+    private void OnForegroundWindowChanged(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_isClosing) return;
+        Dispatcher.BeginInvoke(UpdateForegroundOnly);
+    }
+
+    private void OnSpeakerStateChanged()
+    {
+        if (_isClosing) return;
+        if (Interlocked.Exchange(ref _volumeUpdatePending, 1) == 0)
+        {
+            Dispatcher.BeginInvoke(UpdateVolumeOnly);
+        }
+    }
+
+    private void UpdateVolumeOnly()
+    {
+        Interlocked.Exchange(ref _volumeUpdatePending, 0);
+        if (_isClosing) return;
+
+        var (vol, muted) = CoreAudio.GetSpeakerState();
+        ApplyVolumeVisual(vol, muted);
+    }
+
+    private void ApplyVolumeVisual(int speakerVolume, bool speakerMuted)
+    {
+        string volGlyph = (speakerMuted || speakerVolume == 0)
+            ? "\uE74F"
+            : (speakerVolume < 35 ? "\uE993" : (speakerVolume < 70 ? "\uE994" : "\uE767"));
+        if (_lastVolGlyph != volGlyph)
+        {
+            _lastVolGlyph = volGlyph;
+            VolumeIcon.Text = volGlyph;
+        }
+
+        string volTip = speakerMuted
+            ? "Silenciado (Clic: panel | Clic der.: activar | Rueda: ajustar)"
+            : $"Volumen: {speakerVolume}% (Clic: panel | Clic der.: silenciar | Rueda: ajustar)";
+        if (_lastVolTooltip != volTip)
+        {
+            _lastVolTooltip = volTip;
+            VolumePill.ToolTip = volTip;
+        }
+    }
+
+    private void UpdateForegroundOnly()
+    {
+        if (_isClosing) return;
+
+        var (appName, title, icon, fgHwnd) = _tracker.GetForegroundWindowInfo();
+        _lastActiveHwnd = fgHwnd;
+        _windowManager.ApplyActiveWindowStyle(fgHwnd, _settings);
+
+        if (ActiveAppNameText.Text != appName)
+            ActiveAppNameText.Text = appName;
+
+        if (ActiveWindowTitleText.Text != title)
+            ActiveWindowTitleText.Text = title;
+
+        if (icon != null && !ReferenceEquals(_lastAppIcon, icon))
+        {
+            _lastAppIcon = icon;
+            ActiveAppIcon.Source = icon;
+        }
+    }
+
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _isClosing = true;
+        CoreAudio.SpeakerStateChanged -= OnSpeakerStateChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+
+        if (_fgEventHook != IntPtr.Zero)
+        {
+            Win32.UnhookWinEvent(_fgEventHook);
+            _fgEventHook = IntPtr.Zero;
+        }
+        _fgEventDelegate = null;
+
         _clockTimer.Stop();
         _statusTimer.Stop();
         if (_hwnd != IntPtr.Zero)
+        {
             Win32.UnregisterHotKey(_hwnd, EXIT_HOTKEY_ID);
+            Win32.UnregisterHotKey(_hwnd, TILE_LEFT_HOTKEY_ID);
+            Win32.UnregisterHotKey(_hwnd, TILE_RIGHT_HOTKEY_ID);
+            Win32.UnregisterHotKey(_hwnd, TILE_FULL_HOTKEY_ID);
+            Win32.UnregisterHotKey(_hwnd, TILE_CENTER_HOTKEY_ID);
+            Win32.UnregisterHotKey(_hwnd, TILE_ALL_HOTKEY_ID);
+        }
         _hwndSource?.RemoveHook(WndProc);
         UnregisterAppBar();
     }
@@ -327,9 +491,23 @@ public partial class TopBarWindow : Window
         UpdateClock();
     }
 
-    private void UpdateClock()
+    private void UpdateClockAndReschedule()
     {
+        if (_isClosing) return;
+
+        _clockTimer.Stop();
         var now = DateTime.Now;
+        UpdateClock(now);
+
+        int delayMs = Math.Max(80, ((60 - now.Second) * 1000) - now.Millisecond + 80);
+        _clockTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        _clockTimer.Start();
+    }
+
+    private void UpdateClock() => UpdateClock(DateTime.Now);
+
+    private void UpdateClock(DateTime now)
+    {
         string formatted = _settings.Use24HourClock
             ? now.ToString("ddd d MMM, HH:mm", EsCulture)
             : $"{now.ToString("ddd d MMM, hh:mm", EsCulture)} {(now.Hour >= 12 ? "PM" : "AM")}";
@@ -341,29 +519,36 @@ public partial class TopBarWindow : Window
         }
     }
 
-    private void UpdateLiveInfo()
+    private void UpdateStatusOnly()
     {
-        var (appName, title, icon, fgHwnd) = _tracker.GetForegroundWindowInfo();
-        _lastActiveHwnd = fgHwnd;
+        if (_isClosing) return;
 
-        if (ActiveAppNameText.Text != appName)
-            ActiveAppNameText.Text = appName;
-
-        if (ActiveWindowTitleText.Text != title)
-            ActiveWindowTitleText.Text = title;
-
-        if (icon != null && !ReferenceEquals(_lastAppIcon, icon))
+        IntPtr targetHwnd = ResolveActiveTargetHwnd();
+        if (targetHwnd != IntPtr.Zero)
         {
-            _lastAppIcon = icon;
-            ActiveAppIcon.Source = icon;
+            if (!Win32.IsWindow(targetHwnd))
+            {
+                UpdateForegroundOnly();
+                targetHwnd = ResolveActiveTargetHwnd();
+            }
+            else if (!Win32.IsDesktopWindowClass(targetHwnd))
+            {
+                string currentTitle = ActiveWindowTitleText.Text;
+                string title = Win32.GetWindowTitleReuse(targetHwnd, currentTitle);
+                if (!ReferenceEquals(title, currentTitle) && !string.IsNullOrWhiteSpace(title))
+                    ActiveWindowTitleText.Text = title;
+            }
         }
 
-        var snap = _statusService.GetSnapshot(fgHwnd);
+        var snap = _statusService.GetSnapshot(targetHwnd);
         if (_lastKeyboardCode != snap.KeyboardCode)
         {
             _lastKeyboardCode = snap.KeyboardCode;
             KeyboardText.Text = snap.KeyboardCode;
         }
+
+        // Bluetooth icon, live battery % & tooltip
+        ApplyBluetoothVisual(snap.BluetoothConnectedCount, snap.BluetoothBatteryPercent, snap.BluetoothTooltip);
 
         // Network icon & tooltip
         string netGlyph = !snap.IsConnected ? "\uEB55" : (snap.IsWifi ? "\uE701" : "\uE839");
@@ -382,24 +567,8 @@ public partial class TopBarWindow : Window
             NetworkPill.ToolTip = netTip;
         }
 
-        // Volume icon & tooltip
-        string volGlyph = (snap.SpeakerMuted || snap.SpeakerVolume == 0)
-            ? "\uE74F"
-            : (snap.SpeakerVolume < 35 ? "\uE993" : (snap.SpeakerVolume < 70 ? "\uE994" : "\uE767"));
-        if (_lastVolGlyph != volGlyph)
-        {
-            _lastVolGlyph = volGlyph;
-            VolumeIcon.Text = volGlyph;
-        }
-
-        string volTip = snap.SpeakerMuted
-            ? "Silenciado (Clic: panel | Clic der.: activar | Rueda: ajustar)"
-            : $"Volumen: {snap.SpeakerVolume}% (Clic: panel | Clic der.: silenciar | Rueda: ajustar)";
-        if (_lastVolTooltip != volTip)
-        {
-            _lastVolTooltip = volTip;
-            VolumePill.ToolTip = volTip;
-        }
+        // Volume icon & tooltip (instant via SpeakerStateChanged; cached fallback here)
+        ApplyVolumeVisual(snap.SpeakerVolume, snap.SpeakerMuted);
 
         // Power icon & tooltip
         string pwrGlyph = !snap.HasBattery ? "\uE83E" : (snap.IsCharging ? "\uE83E" : "\uE83F");
@@ -416,6 +585,47 @@ public partial class TopBarWindow : Window
         {
             _lastPowerTooltip = pwrTip;
             PowerPill.ToolTip = pwrTip;
+        }
+    }
+
+    private void ApplyBluetoothVisual(int connectedCount, int? batteryPercent, string tooltip)
+    {
+        bool hasBattery = connectedCount > 0 && batteryPercent.HasValue;
+        string btText = hasBattery ? $"{batteryPercent!.Value}%" : string.Empty;
+        int stateKey = connectedCount > 0
+            ? (hasBattery ? (batteryPercent!.Value <= 20 ? 3 : (batteryPercent.Value <= 49 ? 2 : 1)) : 4)
+            : 0;
+
+        if (_lastBtStateKey != stateKey || _lastBtText != btText)
+        {
+            _lastBtStateKey = stateKey;
+            _lastBtText = btText;
+
+            if (hasBattery)
+            {
+                var batBrush = batteryPercent!.Value <= 20
+                    ? BtBatteryLowBrush
+                    : (batteryPercent.Value <= 49 ? BtBatteryMedBrush : BtBatteryGoodBrush);
+
+                BluetoothIcon.Foreground = BtConnectedBrush;
+                BluetoothBatteryText.Text = btText;
+                BluetoothBatteryText.Foreground = batBrush;
+                BluetoothBatteryText.Visibility = Visibility.Visible;
+                BluetoothPill.Padding = new Thickness(8, 0, 8, 0);
+            }
+            else
+            {
+                BluetoothIcon.Foreground = connectedCount > 0 ? BtConnectedBrush : BtIdleBrush;
+                BluetoothBatteryText.Text = string.Empty;
+                BluetoothBatteryText.Visibility = Visibility.Collapsed;
+                BluetoothPill.Padding = new Thickness(0);
+            }
+        }
+
+        if (_lastBtTooltip != tooltip)
+        {
+            _lastBtTooltip = tooltip;
+            BluetoothPill.ToolTip = tooltip;
         }
     }
 
@@ -441,10 +651,51 @@ public partial class TopBarWindow : Window
         _tracker.MinimizeWindow(_lastActiveHwnd);
     }
 
+    private IntPtr ResolveActiveTargetHwnd()
+    {
+        return _lastActiveHwnd != IntPtr.Zero ? _lastActiveHwnd : _tracker.LastActiveHwnd;
+    }
+
     private void MacMaximize_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         _tracker.ToggleMaximizeWindow(_lastActiveHwnd);
+    }
+
+    private void MacMaximize_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        IntPtr target = ResolveActiveTargetHwnd();
+        var menu = new ContextMenu();
+
+        var miLeft = new MenuItem { Header = "Mitad izquierda  (Alt+Shift+←)" };
+        miLeft.Click += (_, _) => _windowManager.SnapLeft(target, _settings.TilingGap);
+
+        var miRight = new MenuItem { Header = "Mitad derecha  (Alt+Shift+→)" };
+        miRight.Click += (_, _) => _windowManager.SnapRight(target, _settings.TilingGap);
+
+        var miCenter = new MenuItem { Header = "Centrar ventana  (Alt+Shift+C)" };
+        miCenter.Click += (_, _) => _windowManager.SnapCenter(target);
+
+        var miFullGap = new MenuItem { Header = "Ajustar con márgenes  (Alt+Shift+↑)" };
+        miFullGap.Click += (_, _) => _windowManager.SnapFullWithGap(target, _settings.TilingGap);
+
+        var miTileAll = new MenuItem { Header = "Organizar todo en mosaico  (Alt+Shift+T)" };
+        miTileAll.Click += (_, _) => _windowManager.TileAllVisibleWindows(_tracker, _settings.TilingGap, gridMode: false);
+
+        var miGrid = new MenuItem { Header = "Organizar todo en cuadrícula (2×2)" };
+        miGrid.Click += (_, _) => _windowManager.TileAllVisibleWindows(_tracker, _settings.TilingGap, gridMode: true);
+
+        menu.Items.Add(miLeft);
+        menu.Items.Add(miRight);
+        menu.Items.Add(miCenter);
+        menu.Items.Add(miFullGap);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(miTileAll);
+        menu.Items.Add(miGrid);
+
+        menu.PlacementTarget = MacMaximizeBtn;
+        menu.IsOpen = true;
     }
 
     // --- Left & Center Interactions ---
@@ -505,6 +756,8 @@ public partial class TopBarWindow : Window
     private void BluetoothPill_Click(object sender, MouseButtonEventArgs e)
     {
         OpenFlyoutForPill(BluetoothPill, QuickFlyoutMode.Bluetooth);
+        var bt = SystemStatusService.GetBluetoothSummary(forceRefresh: false);
+        ApplyBluetoothVisual(bt.ConnectedCount, bt.PrimaryBatteryPercent, bt.TooltipText);
     }
 
     private void NetworkPill_Click(object sender, MouseButtonEventArgs e)
@@ -521,7 +774,7 @@ public partial class TopBarWindow : Window
     {
         e.Handled = true;
         CoreAudio.ToggleSpeakerMute();
-        UpdateLiveInfo();
+        UpdateVolumeOnly();
     }
 
     private void VolumePill_MouseWheel(object sender, MouseWheelEventArgs e)
@@ -529,7 +782,7 @@ public partial class TopBarWindow : Window
         var (vol, _) = CoreAudio.GetSpeakerState();
         int delta = e.Delta > 0 ? 4 : -4;
         CoreAudio.SetSpeakerVolume(vol + delta);
-        UpdateLiveInfo();
+        UpdateVolumeOnly();
     }
 
     private void PowerPill_Click(object sender, MouseButtonEventArgs e)

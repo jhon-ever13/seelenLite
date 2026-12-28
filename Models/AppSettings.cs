@@ -34,6 +34,14 @@ public class AppSettings
     public bool ShowPower { get; set; } = true;
     public bool ShowNotifications { get; set; } = true;
 
+    // Windows & Tiling / Wallpaper
+    public string WindowCornerStyle { get; set; } = "Round"; // Default, Round, RoundSmall, Square
+    public bool EnableActiveWindowBorder { get; set; } = true;
+    public string ActiveBorderColor { get; set; } = "Auto"; // Auto, Cyan, Lavender, Mint, Rose, White, None
+    public int TilingGap { get; set; } = 10;
+    public string WallpaperFolder { get; set; } = string.Empty;
+    public string WallpaperFit { get; set; } = "Fill"; // Fill, Fit, Center, Span
+
     // Dock
     public bool DockAutoHide { get; set; } = true;
     public double DockIconSize { get; set; } = 44;

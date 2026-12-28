@@ -19,16 +19,20 @@ public class WindowInfo
 
 public class WindowTrackerService
 {
-    private const int MaxMetaCacheEntries = 64;
+    private const int MaxMetaCacheEntries = 48;
     private const long PidCacheTtlMs = 10_000;
 
     private readonly uint _ownPid = (uint)Environment.ProcessId;
     private IntPtr _lastNonSelfHwnd = IntPtr.Zero;
     private IntPtr _cachedFgHwnd = IntPtr.Zero;
+    private uint _cachedFgPid;
+    private string _cachedFgExePath = string.Empty;
+    private string _cachedFgAppName = string.Empty;
+    private string _cachedFgTitle = string.Empty;
     private ImageSource? _cachedFgIcon;
 
-    private readonly Dictionary<uint, (string ExePath, long Tick)> _pidPathCache = new();
-    private readonly Dictionary<string, string> _friendlyNameCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<uint, (string ExePath, long Tick)> _pidPathCache = new(16);
+    private readonly Dictionary<string, string> _friendlyNameCache = new(16, StringComparer.OrdinalIgnoreCase);
 
     public IntPtr LastActiveHwnd => _lastNonSelfHwnd;
 
@@ -53,47 +57,61 @@ public class WindowTrackerService
     public (string AppName, string WindowTitle, ImageSource? Icon, IntPtr Hwnd) GetForegroundWindowInfo()
     {
         IntPtr hwnd = Win32.GetForegroundWindow();
+        uint targetPid = 0;
         if (hwnd != IntPtr.Zero)
         {
             Win32.GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid != _ownPid)
             {
                 _lastNonSelfHwnd = hwnd;
+                targetPid = pid;
             }
         }
 
         IntPtr target = _lastNonSelfHwnd;
         if (target == IntPtr.Zero || !Win32.IsWindow(target) || !Win32.IsWindowVisible(target))
         {
-            _cachedFgHwnd = IntPtr.Zero;
-            _cachedFgIcon = null;
+            ClearForegroundCache();
             return ("Escritorio", "Windows", IconHelper.GetIconFromPath(@"C:\Windows\explorer.exe"), IntPtr.Zero);
         }
 
-        string className = Win32.GetWindowClassName(target);
-        if (className.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-            className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase))
+        if (Win32.IsDesktopWindowClass(target))
         {
-            _cachedFgHwnd = target;
-            _cachedFgIcon = IconHelper.GetIconFromPath(@"C:\Windows\explorer.exe");
+            if (target != _cachedFgHwnd || _cachedFgIcon == null)
+            {
+                _cachedFgHwnd = target;
+                _cachedFgPid = 0;
+                _cachedFgExePath = string.Empty;
+                _cachedFgAppName = "Explorador de Windows";
+                _cachedFgTitle = "Escritorio";
+                _cachedFgIcon = IconHelper.GetIconFromPath(@"C:\Windows\explorer.exe");
+            }
             return ("Explorador de Windows", "Escritorio", _cachedFgIcon, target);
         }
 
-        string title = Win32.GetWindowTitle(target);
-        string exePath = GetProcessPath(target);
-        string appName = GetFriendlyAppName(exePath, title);
+        if (targetPid == 0)
+            Win32.GetWindowThreadProcessId(target, out targetPid);
 
-        ImageSource? icon;
-        if (target == _cachedFgHwnd && _cachedFgIcon != null)
+        // Zero-allocation steady-state fast path when same foreground window & PID
+        if (target == _cachedFgHwnd && targetPid == _cachedFgPid && _cachedFgIcon != null)
         {
-            icon = _cachedFgIcon;
+            string liveTitle = Win32.GetWindowTitleReuse(target, _cachedFgTitle);
+            _cachedFgTitle = liveTitle;
+            string displayTitle = string.IsNullOrWhiteSpace(liveTitle) ? _cachedFgAppName : liveTitle;
+            return (_cachedFgAppName, displayTitle, _cachedFgIcon, target);
         }
-        else
-        {
-            icon = IconHelper.GetIconFromHwnd(target, exePath);
-            _cachedFgHwnd = target;
-            _cachedFgIcon = icon;
-        }
+
+        string title = Win32.GetWindowTitle(target);
+        string exePath = GetProcessPathByPid(targetPid);
+        string appName = GetFriendlyAppName(exePath, title);
+        ImageSource? icon = IconHelper.GetIconFromHwnd(target, exePath);
+
+        _cachedFgHwnd = target;
+        _cachedFgPid = targetPid;
+        _cachedFgExePath = exePath;
+        _cachedFgAppName = appName;
+        _cachedFgTitle = title;
+        _cachedFgIcon = icon;
 
         if (string.IsNullOrWhiteSpace(title))
             title = appName;
@@ -108,12 +126,12 @@ public class WindowTrackerService
 
         Win32.EnumWindows((hwnd, _) =>
         {
-            if (!IsTaskbarWindow(hwnd)) return true;
+            if (!IsTaskbarWindow(hwnd, out uint pid)) return true;
 
             string title = Win32.GetWindowTitle(hwnd);
             if (string.IsNullOrWhiteSpace(title)) return true;
 
-            string exePath = GetProcessPath(hwnd);
+            string exePath = GetProcessPathByPid(pid);
             string appName = GetFriendlyAppName(exePath, title);
 
             list.Add(new WindowInfo
@@ -134,14 +152,31 @@ public class WindowTrackerService
         return list;
     }
 
+    internal List<IntPtr> GetOpenTaskbarWindowHandles(bool excludeMinimized = false, int maxCount = int.MaxValue)
+    {
+        var handles = new List<IntPtr>(Math.Min(maxCount, 16));
+
+        Win32.EnumWindows((hwnd, lParam) =>
+        {
+            if (!IsTaskbarWindow(hwnd, out _)) return true;
+            if (excludeMinimized && Win32.IsIconic(hwnd)) return true;
+            if (Win32.GetWindowTextLength(hwnd) <= 0) return true;
+
+            handles.Add(hwnd);
+            return handles.Count < maxCount;
+        }, IntPtr.Zero);
+
+        return handles;
+    }
+
     public bool ShouldAutoHideDock(int screenHeightPx, int dockHeightPx)
     {
         bool overlap = false;
         int dockTopThreshold = screenHeightPx - dockHeightPx - 14;
 
-        Win32.EnumWindows((hwnd, _) =>
+        Win32.EnumWindows((hwnd, lParam) =>
         {
-            if (!IsTaskbarWindow(hwnd)) return true;
+            if (!IsTaskbarWindow(hwnd, out _)) return true;
             if (Win32.IsIconic(hwnd)) return true;
             if (Win32.GetWindowTextLength(hwnd) <= 0) return true;
 
@@ -168,8 +203,19 @@ public class WindowTrackerService
         return overlap;
     }
 
-    private bool IsTaskbarWindow(IntPtr hwnd)
+    private void ClearForegroundCache()
     {
+        _cachedFgHwnd = IntPtr.Zero;
+        _cachedFgPid = 0;
+        _cachedFgExePath = string.Empty;
+        _cachedFgAppName = string.Empty;
+        _cachedFgTitle = string.Empty;
+        _cachedFgIcon = null;
+    }
+
+    private bool IsTaskbarWindow(IntPtr hwnd, out uint pid)
+    {
+        pid = 0;
         if (!Win32.IsWindowVisible(hwnd)) return false;
 
         int exStyle = Win32.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
@@ -177,25 +223,20 @@ public class WindowTrackerService
 
         if (Win32.GetWindow(hwnd, Win32.GW_OWNER) != IntPtr.Zero) return false;
 
-        Win32.GetWindowThreadProcessId(hwnd, out uint pid);
+        Win32.GetWindowThreadProcessId(hwnd, out pid);
         if (pid == _ownPid) return false;
 
-        if (Win32.IsWindowCloaked(hwnd)) return false;
-
-        string cls = Win32.GetWindowClassName(hwnd);
-        if (cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+        // Zero-alloc class check BEFORE DwmGetWindowAttribute IPC
+        if (Win32.IsIgnoredShellClass(hwnd, includeCoreWindow: true))
             return false;
+
+        if (Win32.IsWindowCloaked(hwnd)) return false;
 
         return true;
     }
 
-    private string GetProcessPath(IntPtr hwnd)
+    private unsafe string GetProcessPathByPid(uint pid)
     {
-        Win32.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0) return string.Empty;
 
         long now = Environment.TickCount64;
@@ -205,7 +246,20 @@ public class WindowTrackerService
         string path = Win32.GetProcessExecutablePath(pid);
 
         if (_pidPathCache.Count >= MaxMetaCacheEntries)
-            _pidPathCache.Clear();
+        {
+            uint* expired = stackalloc uint[MaxMetaCacheEntries];
+            int expiredCount = 0;
+            foreach (var kv in _pidPathCache)
+            {
+                if ((now - kv.Value.Tick) >= PidCacheTtlMs && expiredCount < MaxMetaCacheEntries)
+                    expired[expiredCount++] = kv.Key;
+            }
+            for (int i = 0; i < expiredCount; i++)
+                _pidPathCache.Remove(expired[i]);
+
+            if (_pidPathCache.Count >= MaxMetaCacheEntries)
+                _pidPathCache.Clear();
+        }
 
         _pidPathCache[pid] = (path, now);
         return path;

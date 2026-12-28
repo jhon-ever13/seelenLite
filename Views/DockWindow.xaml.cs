@@ -47,6 +47,8 @@ public partial class DockWindow : Window
     private static readonly SolidColorBrush RunningIndicatorBrush = CreateFrozenBrush(220, 232, 248, 195);
     private static readonly CubicEase EaseOut = CreateFrozenEase(EasingMode.EaseOut);
     private static readonly CubicEase EaseIn = CreateFrozenEase(EasingMode.EaseIn);
+    private static readonly TimeSpan HiddenAutoHideInterval = TimeSpan.FromMilliseconds(110);
+    private static readonly TimeSpan VisibleAutoHideInterval = TimeSpan.FromMilliseconds(45);
 
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
@@ -60,10 +62,13 @@ public partial class DockWindow : Window
 
     private IntPtr _hwnd;
     private bool _isHidden;
+    private bool _isClosing;
     private bool _isPointerHoveringDock;
     private bool _isContextMenuOpen;
+    private int _slideGeneration;
     private long _lastHoverTick = Environment.TickCount64 + 1400;
     private string _lastSignature = string.Empty;
+    private double _cachedHoverLabelWidth;
 
     // Cached display bounds & DPI (refreshed only on Loaded / DisplaySettingsChanged)
     private int _screenLeft;
@@ -86,11 +91,18 @@ public partial class DockWindow : Window
 
         Loaded += OnLoaded;
         Closing += OnClosing;
+        SizeChanged += (_, _) => CenterDockHorizontally();
 
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
-        _refreshTimer.Tick += (_, _) => RefreshDockItems(force: false);
+        // Only runs while Dock is visible (stopped completely when hidden — zero idle EnumWindows!)
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            if (!_isHidden && !_isClosing)
+                RefreshDockItems(force: false);
+        };
 
-        _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+        // Adaptive zero-alloc cursor poll: 110ms when hidden (~9 Hz), 45ms only while Dock is visible
+        _autoHideTimer = new DispatcherTimer { Interval = VisibleAutoHideInterval };
         _autoHideTimer.Tick += (_, _) => UpdateAutoHide();
     }
 
@@ -135,38 +147,64 @@ public partial class DockWindow : Window
         RefreshDisplayMetrics();
 
         ApplySettings();
-        RefreshDockItems(force: true);
+        UpdateAutoHideTimerInterval();
 
-        _refreshTimer.Start();
+        if (!_isHidden)
+            _refreshTimer.Start();
         _autoHideTimer.Start();
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _isClosing = true;
+        _slideGeneration++;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _refreshTimer.Stop();
         _autoHideTimer.Stop();
+        DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
+        if (_isClosing) return;
         Dispatcher.BeginInvoke(RefreshDisplayMetrics);
     }
 
     private void RefreshDisplayMetrics()
     {
+        if (_isClosing) return;
+
         var source = PresentationSource.FromVisual(this);
-        _dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+        _dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? _dpiY;
 
         Win32.RECT screenRect = Win32.GetPrimaryScreenRect();
         _screenLeft = screenRect.Left;
         _screenRight = screenRect.Right;
         _screenBottom = screenRect.Bottom;
 
-        Left = 0;
-        Width = SystemParameters.PrimaryScreenWidth;
+        MaxWidth = SystemParameters.PrimaryScreenWidth;
         Top = SystemParameters.PrimaryScreenHeight - Height;
+        CenterDockHorizontally();
         _dockPxHeight = (int)((_settings.DockIconSize + 36) * _dpiY);
+    }
+
+    private void CenterDockHorizontally()
+    {
+        if (_isClosing) return;
+        double w = ActualWidth;
+        if (double.IsNaN(w) || w <= 0) return;
+        double targetLeft = Math.Max(0, (SystemParameters.PrimaryScreenWidth - w) / 2.0);
+        if (Math.Abs(Left - targetLeft) > 0.5)
+            Left = targetLeft;
+    }
+
+    private void UpdateAutoHideTimerInterval()
+    {
+        TimeSpan desired = (_isHidden || !_settings.DockAutoHide)
+            ? HiddenAutoHideInterval
+            : VisibleAutoHideInterval;
+        if (_autoHideTimer.Interval != desired)
+            _autoHideTimer.Interval = desired;
     }
 
     public void ApplySettings()
@@ -184,16 +222,32 @@ public partial class DockWindow : Window
 
         DockContainer.Background = CreateFrozenVerticalGradient(topColor, botColor);
         _dockPxHeight = (int)((_settings.DockIconSize + 36) * _dpiY);
+        _lastSignature = string.Empty;
 
         if (!_settings.DockAutoHide && _isHidden)
+        {
             SlideDock(show: true);
+        }
+        else if (!_isHidden)
+        {
+            RefreshDockItems(force: true);
+            UpdateLayout();
+            CenterDockHorizontally();
+        }
 
-        RefreshDockItems(force: true);
+        UpdateAutoHideTimerInterval();
     }
 
     private void UpdateAutoHide()
     {
-        if (_settings.HideWindowsTaskbar)
+        if (_isClosing) return;
+
+        // Zero-allocation Win32 cursor query using cached primary monitor bounds
+        if (!Win32.GetCursorPos(out Win32.POINT cursor))
+            return;
+
+        // Only check/suppress native taskbar when mouse approaches bottom 40px edge
+        if (_settings.HideWindowsTaskbar && cursor.Y >= _screenBottom - 40)
             Win32.SuppressWindowsTaskbarIfVisible();
 
         if (!_settings.DockAutoHide)
@@ -210,10 +264,6 @@ public partial class DockWindow : Window
             if (_isHidden) SlideDock(show: true);
             return;
         }
-
-        // Zero-allocation Win32 cursor query using cached primary monitor bounds
-        if (!Win32.GetCursorPos(out Win32.POINT cursor))
-            return;
 
         bool inScreenX = cursor.X >= _screenLeft && cursor.X <= _screenRight;
 
@@ -241,24 +291,84 @@ public partial class DockWindow : Window
 
     private void SlideDock(bool show)
     {
+        if (_isClosing) return;
+
+        int gen = ++_slideGeneration;
         _isHidden = !show;
-        IsHitTestVisible = show;
+        UpdateAutoHideTimerInterval();
+
+        double hiddenY = Height + 28;
 
         if (show)
+        {
+            RefreshDockItems(force: false);
+            if (!_refreshTimer.IsEnabled)
+                _refreshTimer.Start();
+
+            double startY;
+            if (!IsVisible)
+            {
+                DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                DockSlideTransform.Y = hiddenY;
+                startY = hiddenY;
+                IsHitTestVisible = true;
+
+                // ShowActivated="False" ensures Show() never steals focus from active apps
+                Show();
+                UpdateLayout();
+                CenterDockHorizontally();
+            }
+            else
+            {
+                startY = DockSlideTransform.Y;
+                IsHitTestVisible = true;
+            }
+
+            if (_hwnd == IntPtr.Zero)
+                _hwnd = new WindowInteropHelper(this).Handle;
             Win32.EnsureTopmost(_hwnd);
 
-        double targetY = show ? 0 : Height + 28;
-
-        var anim = new DoubleAnimation
+            DockSlideTransform.Y = 0;
+            var anim = new DoubleAnimation(startY, 0, TimeSpan.FromMilliseconds(155))
+            {
+                EasingFunction = EaseOut,
+                FillBehavior = FillBehavior.Stop
+            };
+            Timeline.SetDesiredFrameRate(anim, 30);
+            DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
+        }
+        else
         {
-            To = targetY,
-            Duration = TimeSpan.FromMilliseconds(show ? 155 : 185),
-            EasingFunction = show ? EaseOut : EaseIn
-        };
-        DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
-
-        if (!show)
+            _refreshTimer.Stop();
+            _isPointerHoveringDock = false;
+            IsHitTestVisible = false;
             HoverLabelBorder.Visibility = Visibility.Collapsed;
+            ResetIconTransforms();
+
+            if (!IsVisible)
+            {
+                DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                DockSlideTransform.Y = hiddenY;
+                return;
+            }
+
+            double startY = DockSlideTransform.Y;
+            DockSlideTransform.Y = hiddenY;
+
+            var anim = new DoubleAnimation(startY, hiddenY, TimeSpan.FromMilliseconds(185))
+            {
+                EasingFunction = EaseIn,
+                FillBehavior = FillBehavior.Stop
+            };
+            Timeline.SetDesiredFrameRate(anim, 30);
+            anim.Completed += (_, _) =>
+            {
+                // Truly Hide() once slide-down finishes so DWM stops compositing the Dock surface
+                if (gen == _slideGeneration && _isHidden && !_isClosing && IsVisible)
+                    Hide();
+            };
+            DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
+        }
     }
 
     private void RefreshDockItems(bool force)
@@ -527,23 +637,46 @@ public partial class DockWindow : Window
 
         if (closest != null && closestDist < _settings.DockIconSize * 0.78 && closest.Visual != null)
         {
+            bool needsMeasure = false;
+
             if (HoverLabelText.Text != closest.Name)
+            {
                 HoverLabelText.Text = closest.Name;
+                needsMeasure = true;
+            }
 
             if (HoverLabelBorder.Visibility != Visibility.Visible)
             {
                 HoverLabelBorder.Visibility = Visibility.Visible;
-                HoverLabelBorder.UpdateLayout();
+                needsMeasure = true;
+            }
+
+            if (needsMeasure || _cachedHoverLabelWidth <= 0)
+            {
+                HoverLabelBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+                _cachedHoverLabelWidth = HoverLabelBorder.DesiredSize.Width;
             }
 
             Point itemPos = closest.Visual.TranslatePoint(new Point(closest.Visual.ActualWidth / 2.0, 0), DockContainer);
-            double maxX = Math.Max(0, DockContainer.ActualWidth - HoverLabelBorder.ActualWidth);
-            double labelX = Math.Clamp(itemPos.X - (HoverLabelBorder.ActualWidth / 2.0), 0, maxX);
-            HoverLabelBorder.Margin = new Thickness(labelX, -36, 0, 0);
+            double labelWidth = _cachedHoverLabelWidth > 0 ? _cachedHoverLabelWidth : HoverLabelBorder.ActualWidth;
+            double maxX = Math.Max(0, DockContainer.ActualWidth + 7.0 - labelWidth);
+            double labelX = Math.Clamp(itemPos.X + 3.5 - (labelWidth / 2.0), 0, maxX);
+            HoverLabelTransform.X = labelX;
         }
         else
         {
             HoverLabelBorder.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ResetIconTransforms()
+    {
+        for (int i = 0; i < _currentItems.Count; i++)
+        {
+            var item = _currentItems[i];
+            item.Scale.ScaleX = 1.0;
+            item.Scale.ScaleY = 1.0;
+            item.Lift.Y = 0.0;
         }
     }
 
@@ -552,14 +685,7 @@ public partial class DockWindow : Window
         _isPointerHoveringDock = false;
         _lastHoverTick = Environment.TickCount64;
         HoverLabelBorder.Visibility = Visibility.Collapsed;
-
-        for (int i = 0; i < _currentItems.Count; i++)
-        {
-            var item = _currentItems[i];
-            item.Scale.ScaleX = 1.0;
-            item.Scale.ScaleY = 1.0;
-            item.Lift.Y = 0.0;
-        }
+        ResetIconTransforms();
     }
 
     // --- Click Handlers ---

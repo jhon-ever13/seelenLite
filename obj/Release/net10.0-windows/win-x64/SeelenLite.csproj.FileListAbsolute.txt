@@ -2,7 +2,6 @@ D:\Seelen jh\bin\Release\net10.0-windows\win-x64\SeelenLite.exe
 D:\Seelen jh\bin\Release\net10.0-windows\win-x64\SeelenLite.deps.json
 D:\Seelen jh\bin\Release\net10.0-windows\win-x64\SeelenLite.runtimeconfig.json
 D:\Seelen jh\bin\Release\net10.0-windows\win-x64\SeelenLite.dll
-D:\Seelen jh\bin\Release\net10.0-windows\win-x64\SeelenLite.pdb
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\Views\CalendarPopupWindow.baml
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\Views\ControlCenterWindow.baml
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\Views\DockWindow.baml
@@ -23,9 +22,7 @@ D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.GeneratedMSBuildEdit
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.AssemblyInfoInputs.cache
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.AssemblyInfo.cs
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.csproj.CoreCompileInputs.cache
-D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.sourcelink.json
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.dll
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\refint\SeelenLite.dll
-D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.pdb
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.genruntimeconfig.cache
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\ref\SeelenLite.dll

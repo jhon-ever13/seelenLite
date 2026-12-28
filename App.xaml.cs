@@ -1,8 +1,7 @@
-using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Forms;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using SeelenLite.Models;
 using SeelenLite.Native;
@@ -18,6 +17,7 @@ public partial class App : Application
     private AppSettings _settings = null!;
     private WindowTrackerService _tracker = null!;
     private SystemStatusService _statusService = null!;
+    private WindowManagerService _windowManager = null!;
 
     private TopBarWindow? _topBar;
     private DockWindow? _dock;
@@ -25,7 +25,7 @@ public partial class App : Application
     private ControlCenterWindow? _controlCenter;
     private QuickFlyoutWindow? _quickFlyout;
     private SettingsWindow? _settingsWindow;
-    private NotifyIcon? _trayIcon;
+    private DispatcherTimer? _popupReclaimTimer;
     private int _originalTaskbarState;
     private bool _taskbarStateModified;
 
@@ -70,9 +70,9 @@ public partial class App : Application
             _settings = AppSettings.Load();
             _tracker = new WindowTrackerService();
             _statusService = new SystemStatusService();
+            _windowManager = new WindowManagerService();
 
             _originalTaskbarState = Win32.GetTaskbarState();
-            SetupTrayIcon();
 
             // Popups (_calendarPopup, _controlCenter, _quickFlyout, _settingsWindow)
             // are lazy-created on first click to minimize startup RAM usage.
@@ -80,6 +80,7 @@ public partial class App : Application
                 _settings,
                 _tracker,
                 _statusService,
+                _windowManager,
                 ToggleCalendar,
                 ToggleControlCenter,
                 ToggleQuickFlyout,
@@ -103,8 +104,12 @@ public partial class App : Application
 
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
+            // Auto-reclaim idle popup windows after 45s of all popups remaining hidden
+            _popupReclaimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
+            _popupReclaimTimer.Tick += (_, _) => ReclaimIdlePopups();
+
             // Gently trim RAM once initial UI has settled & re-assert shell state after boot
-            var initTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(isWindowsBoot ? 4 : 2) };
+            var initTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(isWindowsBoot ? 4 : 2) };
             initTimer.Tick += (_, _) =>
             {
                 initTimer.Stop();
@@ -167,28 +172,77 @@ public partial class App : Application
         catch { }
     }
 
-    private void SetupTrayIcon()
+    private bool IsAnyPopupVisible() =>
+        _calendarPopup?.IsVisible == true ||
+        _controlCenter?.IsVisible == true ||
+        _quickFlyout?.IsVisible == true;
+
+    private bool HasAnyPopupInstance() =>
+        _calendarPopup != null ||
+        _controlCenter != null ||
+        _quickFlyout != null;
+
+    private void OnAnyPopupHidden()
     {
-        _trayIcon = new NotifyIcon
-        {
-            Icon = SystemIcons.Application,
-            Text = "SeelenLite — Escritorio ligero estilo macOS",
-            Visible = true
-        };
+        SyncPopupReclaimTimer();
+    }
 
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Personalizar SeelenLite", null, (_, _) => Dispatcher.Invoke(OpenSettings));
-        menu.Items.Add("Mostrar / Ocultar barra de Windows", null, (_, _) => Dispatcher.Invoke(() =>
-        {
-            _settings.HideWindowsTaskbar = !_settings.HideWindowsTaskbar;
-            _settings.Save();
-            ApplyAllSettings();
-        }));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Salir y restaurar barra de Windows", null, (_, _) => Dispatcher.Invoke(ExitApplication));
+    private void SyncPopupReclaimTimer()
+    {
+        if (_popupReclaimTimer == null) return;
 
-        _trayIcon.ContextMenuStrip = menu;
-        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(OpenSettings);
+        if (IsAnyPopupVisible() || !HasAnyPopupInstance())
+        {
+            _popupReclaimTimer.Stop();
+            return;
+        }
+
+        // Reset the 45-second idle countdown cleanly whenever all popups are hidden
+        _popupReclaimTimer.Stop();
+        _popupReclaimTimer.Start();
+    }
+
+    private void ReclaimIdlePopups()
+    {
+        _popupReclaimTimer?.Stop();
+
+        // Never close a popup if any popup is currently visible
+        if (IsAnyPopupVisible())
+            return;
+
+        bool reclaimedAny = false;
+
+        if (_calendarPopup != null && !_calendarPopup.IsVisible)
+        {
+            var win = _calendarPopup;
+            win.PopupHidden -= OnAnyPopupHidden;
+            _calendarPopup = null;
+            win.Close();
+            reclaimedAny = true;
+        }
+
+        if (_controlCenter != null && !_controlCenter.IsVisible)
+        {
+            var win = _controlCenter;
+            win.PopupHidden -= OnAnyPopupHidden;
+            _controlCenter = null;
+            win.Close();
+            reclaimedAny = true;
+        }
+
+        if (_quickFlyout != null && !_quickFlyout.IsVisible)
+        {
+            var win = _quickFlyout;
+            win.PopupHidden -= OnAnyPopupHidden;
+            _quickFlyout = null;
+            win.Close();
+            reclaimedAny = true;
+        }
+
+        if (reclaimedAny)
+        {
+            Win32.TrimMemory();
+        }
     }
 
     private void ToggleCalendar()
@@ -198,8 +252,22 @@ public partial class App : Application
         if (_quickFlyout?.IsVisible == true)
             _quickFlyout.Hide();
 
-        _calendarPopup ??= new CalendarPopupWindow(_settings);
+        if (_calendarPopup == null)
+        {
+            var win = new CalendarPopupWindow(_settings);
+            win.PopupHidden += OnAnyPopupHidden;
+            win.Closed += (_, _) =>
+            {
+                win.PopupHidden -= OnAnyPopupHidden;
+                if (ReferenceEquals(_calendarPopup, win))
+                    _calendarPopup = null;
+            };
+            _calendarPopup = win;
+        }
+
+        _popupReclaimTimer?.Stop();
         _calendarPopup.TogglePopup();
+        SyncPopupReclaimTimer();
     }
 
     private void ToggleControlCenter()
@@ -209,8 +277,22 @@ public partial class App : Application
         if (_quickFlyout?.IsVisible == true)
             _quickFlyout.Hide();
 
-        _controlCenter ??= new ControlCenterWindow(OpenSettings, ExitApplication);
+        if (_controlCenter == null)
+        {
+            var win = new ControlCenterWindow(OpenSettings, ExitApplication);
+            win.PopupHidden += OnAnyPopupHidden;
+            win.Closed += (_, _) =>
+            {
+                win.PopupHidden -= OnAnyPopupHidden;
+                if (ReferenceEquals(_controlCenter, win))
+                    _controlCenter = null;
+            };
+            _controlCenter = win;
+        }
+
+        _popupReclaimTimer?.Stop();
         _controlCenter.TogglePanel();
+        SyncPopupReclaimTimer();
     }
 
     private void ToggleQuickFlyout(QuickFlyoutMode mode, double anchorCenterX, IntPtr targetForegroundHwnd)
@@ -220,8 +302,22 @@ public partial class App : Application
         if (_controlCenter?.IsVisible == true)
             _controlCenter.Hide();
 
-        _quickFlyout ??= new QuickFlyoutWindow(_statusService);
+        if (_quickFlyout == null)
+        {
+            var win = new QuickFlyoutWindow(_statusService);
+            win.PopupHidden += OnAnyPopupHidden;
+            win.Closed += (_, _) =>
+            {
+                win.PopupHidden -= OnAnyPopupHidden;
+                if (ReferenceEquals(_quickFlyout, win))
+                    _quickFlyout = null;
+            };
+            _quickFlyout = win;
+        }
+
+        _popupReclaimTimer?.Stop();
         _quickFlyout.ToggleFlyout(mode, anchorCenterX, targetForegroundHwnd);
+        SyncPopupReclaimTimer();
     }
 
     private void OpenSettings()
@@ -232,7 +328,7 @@ public partial class App : Application
             return;
         }
 
-        _settingsWindow = new SettingsWindow(_settings, ApplyAllSettings, ExitApplication);
+        _settingsWindow = new SettingsWindow(_settings, _tracker, _windowManager, ApplyAllSettings, ExitApplication);
         _settingsWindow.Closed += (_, _) =>
         {
             _settingsWindow = null;
@@ -260,27 +356,41 @@ public partial class App : Application
             Win32.SetWindowsTaskbarVisible(true);
         }
 
+        _windowManager?.ApplyStyleToAllOpenWindows(_tracker, _settings);
         _topBar?.ApplySettings();
         _dock?.ApplySettings();
     }
 
     private void ExitApplication()
     {
+        _popupReclaimTimer?.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _windowManager?.ResetLastBorder();
         RestoreSystemState();
-        _quickFlyout?.Close();
-        _calendarPopup?.Close();
-        _controlCenter?.Close();
+
+        if (_quickFlyout != null)
+        {
+            _quickFlyout.PopupHidden -= OnAnyPopupHidden;
+            _quickFlyout.Close();
+            _quickFlyout = null;
+        }
+        if (_calendarPopup != null)
+        {
+            _calendarPopup.PopupHidden -= OnAnyPopupHidden;
+            _calendarPopup.Close();
+            _calendarPopup = null;
+        }
+        if (_controlCenter != null)
+        {
+            _controlCenter.PopupHidden -= OnAnyPopupHidden;
+            _controlCenter.Close();
+            _controlCenter = null;
+        }
+
         _settingsWindow?.Close();
         _dock?.Close();
         _topBar?.Close();
-
-        if (_trayIcon != null)
-        {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
-            _trayIcon = null;
-        }
+        CoreAudio.Dispose();
 
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
