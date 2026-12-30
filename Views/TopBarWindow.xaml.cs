@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SeelenLite.Models;
@@ -42,6 +43,11 @@ public partial class TopBarWindow : Window
     private static readonly SolidColorBrush BtBatteryMedBrush = CreateFrozenBrush(250, 179, 135);
     private static readonly SolidColorBrush BtBatteryLowBrush = CreateFrozenBrush(243, 139, 168);
 
+    // Frozen adaptive backdrop seam borders (zero allocations)
+    private static readonly SolidColorBrush BackdropDarkSeamBrush = CreateFrozenBrush(255, 255, 255, 22);
+    private static readonly SolidColorBrush BackdropLightSeamBrush = CreateFrozenBrush(0, 0, 0, 28);
+    private static readonly SolidColorBrush BackdropTransparentBrush = CreateFrozenBrush(0, 0, 0, 0);
+
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
     private readonly SystemStatusService _statusService;
@@ -54,9 +60,13 @@ public partial class TopBarWindow : Window
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _statusTimer;
+    private readonly DispatcherTimer _backdropSettleTimer;
     private IntPtr _hwnd;
     private IntPtr _lastActiveHwnd;
     private bool _appBarRegistered;
+    private double _dpiY = 1.0;
+    private Color _lastBackdropColor = Color.FromArgb(0, 0, 0, 0);
+    private bool _lastBackdropActive;
     private static readonly CultureInfo EsCulture = new("es-ES");
 
     // Diff-check fields to avoid redundant UI updates on timer ticks
@@ -84,7 +94,10 @@ public partial class TopBarWindow : Window
     private uint _taskbarCreatedMsg;
     private Action? _onExplorerRestarted;
     private IntPtr _fgEventHook;
+    private IntPtr _moveSizeEventHook;
+    private IntPtr _minimizeEventHook;
     private Win32.WinEventDelegate? _fgEventDelegate;
+    private Win32.WinEventDelegate? _windowStateDelegate;
     private int _volumeUpdatePending;
     private bool _isClosing;
 
@@ -122,6 +135,14 @@ public partial class TopBarWindow : Window
         // Low-frequency status sync (4000ms): foreground & volume are OS event-driven; title is zero-alloc checked here
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(4000) };
         _statusTimer.Tick += (_, _) => UpdateStatusOnly();
+
+        // Single reusable one-shot settle timer (190ms) so newly focused/maximized apps finish painting before sampling
+        _backdropSettleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(190) };
+        _backdropSettleTimer.Tick += (_, _) =>
+        {
+            _backdropSettleTimer.Stop();
+            UpdateAdaptiveBackdrop(scheduleSettle: false);
+        };
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b, byte a = 255)
@@ -155,7 +176,7 @@ public partial class TopBarWindow : Window
         Win32.RegisterHotKey(_hwnd, TILE_CENTER_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, (uint)KeyInterop.VirtualKeyFromKey(Key.C));
         Win32.RegisterHotKey(_hwnd, TILE_ALL_HOTKEY_ID, Win32.MOD_ALT | Win32.MOD_SHIFT, (uint)KeyInterop.VirtualKeyFromKey(Key.T));
 
-        // Event-driven foreground window hook (instant updates, near-zero idle CPU)
+        // Event-driven foreground & window-state hooks (instant updates, zero idle polling)
         _fgEventDelegate = OnForegroundWindowChanged;
         _fgEventHook = Win32.SetWinEventHook(
             Win32.EVENT_SYSTEM_FOREGROUND,
@@ -166,12 +187,33 @@ public partial class TopBarWindow : Window
             0,
             Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
 
+        _windowStateDelegate = OnWindowStateChanged;
+        _moveSizeEventHook = Win32.SetWinEventHook(
+            Win32.EVENT_SYSTEM_MOVESIZEEND,
+            Win32.EVENT_SYSTEM_MOVESIZEEND,
+            IntPtr.Zero,
+            _windowStateDelegate,
+            0,
+            0,
+            Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
+
+        _minimizeEventHook = Win32.SetWinEventHook(
+            Win32.EVENT_SYSTEM_MINIMIZESTART,
+            Win32.EVENT_SYSTEM_MINIMIZEEND,
+            IntPtr.Zero,
+            _windowStateDelegate,
+            0,
+            0,
+            Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
+
         CoreAudio.SpeakerStateChanged += OnSpeakerStateChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         Left = 0;
         Top = 0;
         Width = SystemParameters.PrimaryScreenWidth;
+        var src = PresentationSource.FromVisual(this);
+        _dpiY = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
         RegisterAppBar();
         ApplySettings();
@@ -188,6 +230,8 @@ public partial class TopBarWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             if (_isClosing) return;
+            var src = PresentationSource.FromVisual(this);
+            _dpiY = src?.CompositionTarget?.TransformToDevice.M22 ?? _dpiY;
             Left = 0;
             Top = 0;
             Width = SystemParameters.PrimaryScreenWidth;
@@ -196,6 +240,7 @@ public partial class TopBarWindow : Window
                 UnregisterAppBar();
                 RegisterAppBar();
             }
+            UpdateAdaptiveBackdrop(scheduleSettle: false);
         });
     }
 
@@ -332,6 +377,85 @@ public partial class TopBarWindow : Window
             _lastAppIcon = icon;
             ActiveAppIcon.Source = icon;
         }
+
+        UpdateAdaptiveBackdrop(scheduleSettle: true);
+    }
+
+    private void OnWindowStateChanged(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_isClosing) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing) return;
+            UpdateForegroundOnly();
+        });
+    }
+
+    private void UpdateAdaptiveBackdrop(bool scheduleSettle)
+    {
+        if (_isClosing) return;
+
+        if (!_settings.AdaptiveTopBarBackground)
+        {
+            ApplyBackdropTarget(active: false, Color.FromArgb(0, 0, 0, 0));
+            return;
+        }
+
+        IntPtr targetHwnd = ResolveActiveTargetHwnd();
+        int topBarBottomPx = (int)Math.Round(Height * _dpiY);
+
+        if (Win32.TrySampleMaximizedWindowTopColor(targetHwnd, topBarBottomPx, out byte r, out byte g, out byte b))
+        {
+            // Seamless solid fusion with the maximized app's top chrome
+            ApplyBackdropTarget(active: true, Color.FromArgb(250, r, g, b));
+        }
+        else
+        {
+            // Desktop or non-maximized window: 100% transparent so wallpaper shines with no black line
+            ApplyBackdropTarget(active: false, Color.FromArgb(0, 0, 0, 0));
+        }
+
+        if (scheduleSettle)
+        {
+            _backdropSettleTimer.Stop();
+            _backdropSettleTimer.Start();
+        }
+    }
+
+    private void ApplyBackdropTarget(bool active, Color targetColor)
+    {
+        if (_lastBackdropActive == active && _lastBackdropColor == targetColor)
+            return;
+
+        Color fromColor = AdaptiveBackdropBrush.Color;
+        _lastBackdropActive = active;
+        _lastBackdropColor = targetColor;
+
+        // Smooth 150ms transition (30fps, zero shader)
+        AdaptiveBackdropBrush.Color = targetColor;
+        var anim = new ColorAnimation(fromColor, targetColor, TimeSpan.FromMilliseconds(150))
+        {
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(anim, 30);
+        AdaptiveBackdropBrush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+
+        if (!active)
+        {
+            AdaptiveBackdrop.BorderBrush = BackdropTransparentBrush;
+        }
+        else
+        {
+            int luminance = (targetColor.R * 299 + targetColor.G * 587 + targetColor.B * 114) / 1000;
+            AdaptiveBackdrop.BorderBrush = luminance < 128 ? BackdropDarkSeamBrush : BackdropLightSeamBrush;
+        }
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -345,8 +469,20 @@ public partial class TopBarWindow : Window
             Win32.UnhookWinEvent(_fgEventHook);
             _fgEventHook = IntPtr.Zero;
         }
+        if (_moveSizeEventHook != IntPtr.Zero)
+        {
+            Win32.UnhookWinEvent(_moveSizeEventHook);
+            _moveSizeEventHook = IntPtr.Zero;
+        }
+        if (_minimizeEventHook != IntPtr.Zero)
+        {
+            Win32.UnhookWinEvent(_minimizeEventHook);
+            _minimizeEventHook = IntPtr.Zero;
+        }
         _fgEventDelegate = null;
+        _windowStateDelegate = null;
 
+        _backdropSettleTimer.Stop();
         _clockTimer.Stop();
         _statusTimer.Stop();
         if (_hwnd != IntPtr.Zero)
@@ -489,6 +625,7 @@ public partial class TopBarWindow : Window
         }
 
         UpdateClock();
+        UpdateAdaptiveBackdrop(scheduleSettle: false);
     }
 
     private void UpdateClockAndReschedule()
@@ -586,6 +723,9 @@ public partial class TopBarWindow : Window
             _lastPowerTooltip = pwrTip;
             PowerPill.ToolTip = pwrTip;
         }
+
+        // Catch native Windows maximize/restore button clicks automatically
+        UpdateAdaptiveBackdrop(scheduleSettle: false);
     }
 
     private void ApplyBluetoothVisual(int connectedCount, int? batteryPercent, string tooltip)
@@ -649,6 +789,7 @@ public partial class TopBarWindow : Window
     {
         e.Handled = true;
         _tracker.MinimizeWindow(_lastActiveHwnd);
+        UpdateAdaptiveBackdrop(scheduleSettle: true);
     }
 
     private IntPtr ResolveActiveTargetHwnd()
@@ -660,6 +801,7 @@ public partial class TopBarWindow : Window
     {
         e.Handled = true;
         _tracker.ToggleMaximizeWindow(_lastActiveHwnd);
+        UpdateAdaptiveBackdrop(scheduleSettle: true);
     }
 
     private void MacMaximize_RightClick(object sender, MouseButtonEventArgs e)

@@ -22,6 +22,7 @@ public class AppSettings
     public string ThemePreset { get; set; } = "Catppuccin"; // Catppuccin, MacOSDark, OceanBlue, MinimalMono
     public double PillOpacity { get; set; } = 0.82;
     public double DockOpacity { get; set; } = 0.78;
+    public bool AdaptiveTopBarBackground { get; set; } = true;
 
     // Top Bar Modules
     public bool ShowUserPill { get; set; } = true;

@@ -89,6 +89,13 @@
         </Style>
     </Window.Resources>
 
+    <Border x:Name="AdaptiveBackdrop"
+            BorderThickness="0,0,0,1"
+            BorderBrush="Transparent">
+        <Border.Background>
+            <SolidColorBrush x:Name="AdaptiveBackdropBrush" Color="#00000000"/>
+        </Border.Background>
+
     <Grid Margin="8,6,8,4">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
@@ -274,4 +281,5 @@
             </Border>
         </StackPanel>
     </Grid>
+    </Border>
 </Window>

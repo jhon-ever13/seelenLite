@@ -189,12 +189,127 @@ public static class Win32
         catch { }
     }
 
-    // --- WinEventHook (Event-driven foreground & active title tracking, zero idle polling) ---
+    // --- WinEventHook (Event-driven foreground & window-state tracking, zero idle polling) ---
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+    public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+    public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
     public const int OBJID_WINDOW = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+    // --- Fast Zero-Alloc Screen Pixel Sampler (for Adaptive TopBar Fusion) ---
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
+
+    private const uint CLR_INVALID = 0xFFFFFFFF;
+
+    /// <summary>
+    /// Samples the dominant top-strip color of a maximized / full-width window right below the TopBar.
+    /// Returns false when on Desktop or when the window is not maximized/full-width (keeping TopBar transparent).
+    /// Zero heap allocations; releases screen DC immediately.
+    /// </summary>
+    public static unsafe bool TrySampleMaximizedWindowTopColor(
+        IntPtr hwnd,
+        int topBarBottomPx,
+        out byte r,
+        out byte g,
+        out byte b)
+    {
+        r = g = b = 0;
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsDesktopWindowClass(hwnd))
+            return false;
+
+        RECT scr = GetPrimaryScreenRect();
+        int scrW = scr.Right - scr.Left;
+        int scrH = scr.Bottom - scr.Top;
+        if (scrW <= 0 || scrH <= 0)
+            return false;
+
+        bool isMaximized = IsZoomed(hwnd);
+        if (!isMaximized)
+        {
+            if (!GetWindowRect(hwnd, out RECT wr))
+                return false;
+
+            bool spansTop = wr.Top <= (scr.Top + topBarBottomPx + 8)
+                         && (wr.Right - wr.Left) >= (scrW - 28)
+                         && (wr.Bottom - wr.Top) >= 240;
+            if (!spansTop)
+                return false;
+        }
+
+        int sampleY = Math.Min(scr.Bottom - 2, scr.Top + topBarBottomPx + 5);
+        IntPtr hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            // Sample 5 horizontal points along the titlebar/tabstrip to reject any single text/icon hit
+            int* xs = stackalloc int[5];
+            xs[0] = scr.Left + (int)(scrW * 0.28);
+            xs[1] = scr.Left + (int)(scrW * 0.42);
+            xs[2] = scr.Left + (int)(scrW * 0.62);
+            xs[3] = scr.Left + (int)(scrW * 0.74);
+            xs[4] = scr.Left + (int)(scrW * 0.82);
+
+            uint* samples = stackalloc uint[5];
+            int valid = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                uint c = GetPixel(hdc, xs[i], sampleY);
+                if (c != CLR_INVALID)
+                    samples[valid++] = c;
+            }
+
+            if (valid == 0)
+                return false;
+
+            // Pick the largest color cluster (tolerance <= 18 Manhattan RGB distance)
+            int bestIdx = 0;
+            int bestVotes = -1;
+            for (int i = 0; i < valid; i++)
+            {
+                int ri = (int)(samples[i] & 0xFF);
+                int gi = (int)((samples[i] >> 8) & 0xFF);
+                int bi = (int)((samples[i] >> 16) & 0xFF);
+                int votes = 0;
+
+                for (int j = 0; j < valid; j++)
+                {
+                    int rj = (int)(samples[j] & 0xFF);
+                    int gj = (int)((samples[j] >> 8) & 0xFF);
+                    int bj = (int)((samples[j] >> 16) & 0xFF);
+                    if (Math.Abs(ri - rj) + Math.Abs(gi - gj) + Math.Abs(bi - bj) <= 18)
+                        votes++;
+                }
+
+                if (votes > bestVotes)
+                {
+                    bestVotes = votes;
+                    bestIdx = i;
+                }
+            }
+
+            uint chosen = samples[bestIdx];
+            r = (byte)(chosen & 0xFF);
+            g = (byte)((chosen >> 8) & 0xFF);
+            b = (byte)((chosen >> 16) & 0xFF);
+            return true;
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, hdc);
+        }
+    }
 
     public delegate void WinEventDelegate(
         IntPtr hWinEventHook,

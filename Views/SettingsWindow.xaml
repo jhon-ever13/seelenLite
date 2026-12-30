@@ -662,6 +662,12 @@
 
                             <Border Style="{StaticResource SubGroupCard}" Margin="0">
                                 <StackPanel>
+                                    <CheckBox x:Name="AdaptiveTopBarCheck"
+                                              Content="Adaptar fondo de la barra superior al color de la app maximizada"
+                                              Checked="AnySettingChanged"
+                                              Unchecked="AnySettingChanged"
+                                              Margin="0,0,0,12"/>
+
                                     <TextBlock x:Name="PillOpacityLabel" Text="Opacidad de píldoras superiores: 82%" Foreground="#CFD8EA" FontSize="12.5" Margin="0,2,0,5"/>
                                     <Slider x:Name="PillOpacitySlider" Minimum="0.35" Maximum="0.95" TickFrequency="0.05" ValueChanged="AnySettingChanged" Margin="0,0,0,14"/>
 

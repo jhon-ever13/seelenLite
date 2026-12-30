@@ -141,6 +141,7 @@ public partial class SettingsWindow : Window
             }
             if (ThemeCombo.SelectedIndex < 0) ThemeCombo.SelectedIndex = 0;
 
+            AdaptiveTopBarCheck.IsChecked = _settings.AdaptiveTopBarBackground;
             PillOpacitySlider.Value = _settings.PillOpacity;
             DockOpacitySlider.Value = _settings.DockOpacity;
 
@@ -216,6 +217,7 @@ public partial class SettingsWindow : Window
         if (ThemeCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string tag)
             _settings.ThemePreset = tag;
 
+        _settings.AdaptiveTopBarBackground = AdaptiveTopBarCheck.IsChecked == true;
         _settings.PillOpacity = PillOpacitySlider.Value;
         _settings.DockOpacity = DockOpacitySlider.Value;
 
