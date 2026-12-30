@@ -48,11 +48,20 @@ public partial class TopBarWindow : Window
     private static readonly SolidColorBrush BackdropLightSeamBrush = CreateFrozenBrush(0, 0, 0, 28);
     private static readonly SolidColorBrush BackdropTransparentBrush = CreateFrozenBrush(0, 0, 0, 0);
 
+    // Frozen center window navigator [ ● ● ● ━━━ ] brushes & ease
+    private static readonly SolidColorBrush NavDotInactiveBrush = CreateFrozenBrush(206, 216, 236, 175);
+    private static readonly SolidColorBrush NavDotHoverBrush = CreateFrozenBrush(240, 246, 255, 235);
+    private static readonly SolidColorBrush NavDotActiveCatBrush = CreateFrozenBrush(149, 168, 255);
+    private static readonly SolidColorBrush NavDotActiveOceanBrush = CreateFrozenBrush(96, 197, 255);
+    private static readonly SolidColorBrush NavDotActiveMacBrush = CreateFrozenBrush(137, 180, 250);
+    private static readonly SolidColorBrush NavDotActiveMonoBrush = CreateFrozenBrush(242, 245, 250);
+    private static readonly CubicEase NavEaseOut = CreateFrozenEase(EasingMode.EaseOut);
+
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
     private readonly SystemStatusService _statusService;
     private readonly WindowManagerService _windowManager;
-    private readonly Action _toggleCalendar;
+    private readonly Action<double> _toggleCalendar;
     private readonly Action _toggleControlCenter;
     private readonly Action<QuickFlyoutMode, double, IntPtr> _toggleQuickFlyout;
     private readonly Action _openSettings;
@@ -101,6 +110,16 @@ public partial class TopBarWindow : Window
     private int _volumeUpdatePending;
     private bool _isClosing;
 
+    // Lightweight stable-order center window navigator state
+    private readonly Dictionary<IntPtr, long> _navWindowOrder = new();
+    private readonly HashSet<IntPtr> _navSeenHwnds = new();
+    private readonly List<IntPtr> _navStaleHwnds = new();
+    private readonly List<IntPtr> _navRenderedHwnds = new();
+    private readonly List<(IntPtr Hwnd, Border Dot)> _navDotItems = new();
+    private long _nextNavOrder;
+    private IntPtr _navActiveHwnd = IntPtr.Zero;
+    private SolidColorBrush _navActiveBrush = NavDotActiveCatBrush;
+
     public void SetExplorerRestartCallback(Action callback) => _onExplorerRestarted = callback;
 
     public TopBarWindow(
@@ -108,7 +127,7 @@ public partial class TopBarWindow : Window
         WindowTrackerService tracker,
         SystemStatusService statusService,
         WindowManagerService windowManager,
-        Action toggleCalendar,
+        Action<double> toggleCalendar,
         Action toggleControlCenter,
         Action<QuickFlyoutMode, double, IntPtr> toggleQuickFlyout,
         Action openSettings,
@@ -157,6 +176,13 @@ public partial class TopBarWindow : Window
         var brush = new LinearGradientBrush(top, bottom, new Point(0, 0), new Point(0, 1));
         brush.Freeze();
         return brush;
+    }
+
+    private static CubicEase CreateFrozenEase(EasingMode mode)
+    {
+        var ease = new CubicEase { EasingMode = mode };
+        ease.Freeze();
+        return ease;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -379,6 +405,7 @@ public partial class TopBarWindow : Window
         }
 
         UpdateAdaptiveBackdrop(scheduleSettle: true);
+        UpdateWindowNavigator();
     }
 
     private void OnWindowStateChanged(
@@ -559,6 +586,8 @@ public partial class TopBarWindow : Window
         Sep2Pill.Visibility = _settings.ShowActiveWindow ? Visibility.Visible : Visibility.Collapsed;
         ActiveTitlePill.Visibility = _settings.ShowActiveWindow ? Visibility.Visible : Visibility.Collapsed;
 
+        WindowNavigatorPill.Visibility = _settings.ShowWindowNavigator ? Visibility.Visible : Visibility.Collapsed;
+
         KeyboardPill.Visibility = _settings.ShowKeyboardLayout ? Visibility.Visible : Visibility.Collapsed;
         BluetoothPill.Visibility = _settings.ShowBluetooth ? Visibility.Visible : Visibility.Collapsed;
         NetworkPill.Visibility = _settings.ShowNetwork ? Visibility.Visible : Visibility.Collapsed;
@@ -606,26 +635,31 @@ public partial class TopBarWindow : Window
                 ActiveAppNameText.Foreground = MonoAppBrush;
                 ClockText.Foreground = MonoClockBrush;
                 KeyboardText.Foreground = MonoKeyBrush;
+                _navActiveBrush = NavDotActiveMonoBrush;
                 break;
             case "OceanBlue":
                 ActiveAppNameText.Foreground = OceanAppBrush;
                 ClockText.Foreground = OceanClockBrush;
                 KeyboardText.Foreground = OceanKeyBrush;
+                _navActiveBrush = NavDotActiveOceanBrush;
                 break;
             case "MacOSDark":
                 ActiveAppNameText.Foreground = MacAppBrush;
                 ClockText.Foreground = MacClockBrush;
                 KeyboardText.Foreground = MacKeyBrush;
+                _navActiveBrush = NavDotActiveMacBrush;
                 break;
             default:
                 ActiveAppNameText.Foreground = CatAppBrush;
                 ClockText.Foreground = CatClockBrush;
                 KeyboardText.Foreground = CatKeyBrush;
+                _navActiveBrush = NavDotActiveCatBrush;
                 break;
         }
 
         UpdateClock();
         UpdateAdaptiveBackdrop(scheduleSettle: false);
+        UpdateWindowNavigator(forceThemeRefresh: true);
     }
 
     private void UpdateClockAndReschedule()
@@ -724,8 +758,237 @@ public partial class TopBarWindow : Window
             PowerPill.ToolTip = pwrTip;
         }
 
-        // Catch native Windows maximize/restore button clicks automatically
+        // Catch native Windows maximize/restore button clicks & newly opened/closed windows automatically
         UpdateAdaptiveBackdrop(scheduleSettle: false);
+        UpdateWindowNavigator();
+    }
+
+    // --- Center Open-Windows Carousel Navigator [ ● ● ● ━━━ ] ---
+
+    private void UpdateWindowNavigator(bool forceThemeRefresh = false)
+    {
+        if (_isClosing || !_settings.ShowWindowNavigator)
+            return;
+
+        var handles = _tracker.GetOpenTaskbarWindowHandles(excludeMinimized: false, maxCount: 10);
+
+        // Lock stable open-order so dots NEVER jump positions when switching apps/profiles
+        _navSeenHwnds.Clear();
+        for (int i = 0; i < handles.Count; i++)
+        {
+            IntPtr h = handles[i];
+            _navSeenHwnds.Add(h);
+            if (!_navWindowOrder.ContainsKey(h))
+                _navWindowOrder[h] = ++_nextNavOrder;
+        }
+
+        if (_navWindowOrder.Count > _navSeenHwnds.Count)
+        {
+            _navStaleHwnds.Clear();
+            foreach (var key in _navWindowOrder.Keys)
+            {
+                if (!_navSeenHwnds.Contains(key))
+                    _navStaleHwnds.Add(key);
+            }
+            for (int i = 0; i < _navStaleHwnds.Count; i++)
+                _navWindowOrder.Remove(_navStaleHwnds[i]);
+        }
+
+        handles.Sort((a, b) => _navWindowOrder[a].CompareTo(_navWindowOrder[b]));
+
+        IntPtr activeHwnd = ResolveActiveTargetHwnd();
+        if (activeHwnd != IntPtr.Zero && (Win32.IsIconic(activeHwnd) || Win32.IsDesktopWindowClass(activeHwnd)))
+            activeHwnd = IntPtr.Zero;
+
+        // Fast zero-allocation in-place update when the set of open windows hasn't changed
+        bool sameList = handles.Count == _navRenderedHwnds.Count;
+        if (sameList)
+        {
+            for (int i = 0; i < handles.Count; i++)
+            {
+                if (handles[i] != _navRenderedHwnds[i])
+                {
+                    sameList = false;
+                    break;
+                }
+            }
+        }
+
+        if (sameList && _navDotItems.Count > 0)
+        {
+            if (forceThemeRefresh || activeHwnd != _navActiveHwnd)
+            {
+                _navActiveHwnd = activeHwnd;
+                ApplyNavDotStatesInPlace(activeHwnd, animate: !forceThemeRefresh);
+            }
+            return;
+        }
+
+        _navRenderedHwnds.Clear();
+        _navRenderedHwnds.AddRange(handles);
+        _navActiveHwnd = activeHwnd;
+        _navDotItems.Clear();
+        WindowNavDotsPanel.Children.Clear();
+
+        if (handles.Count == 0)
+        {
+            // Clean single neutral dot when on empty Desktop
+            WindowNavDotsPanel.Children.Add(new Border
+            {
+                Width = 14,
+                Height = 7,
+                CornerRadius = new CornerRadius(3.5),
+                Margin = new Thickness(3, 0, 3, 0),
+                Background = NavDotInactiveBrush,
+                ToolTip = "Escritorio (sin ventanas abiertas)"
+            });
+            return;
+        }
+
+        for (int i = 0; i < handles.Count; i++)
+        {
+            IntPtr h = handles[i];
+            bool isActive = h == activeHwnd;
+
+            var dot = new Border
+            {
+                Width = isActive ? 22 : 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(3.5),
+                Margin = new Thickness(3.5, 0, 3.5, 0),
+                Background = isActive ? _navActiveBrush : NavDotInactiveBrush,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            // Wrapper with slightly taller transparent hit area for effortless clicking
+            var hitTarget = new Border
+            {
+                Background = System.Windows.Media.Brushes.Transparent,
+                Padding = new Thickness(0, 6, 0, 6),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Child = dot
+            };
+
+            IntPtr capturedHwnd = h;
+            hitTarget.MouseEnter += (_, _) =>
+            {
+                if (capturedHwnd != _navActiveHwnd)
+                    dot.Background = NavDotHoverBrush;
+                string title = Win32.GetWindowTitle(capturedHwnd);
+                if (string.IsNullOrWhiteSpace(title)) title = "Ventana";
+                hitTarget.ToolTip = capturedHwnd == _navActiveHwnd
+                    ? $"{title} (Activa)"
+                    : title;
+            };
+            hitTarget.MouseLeave += (_, _) =>
+            {
+                dot.Background = capturedHwnd == _navActiveHwnd ? _navActiveBrush : NavDotInactiveBrush;
+            };
+            hitTarget.MouseLeftButtonUp += (_, args) =>
+            {
+                args.Handled = true;
+                FocusOrToggleWindow(capturedHwnd);
+            };
+            hitTarget.MouseRightButtonUp += (_, args) =>
+            {
+                args.Handled = true;
+                ShowNavDotContextMenu(hitTarget, capturedHwnd);
+            };
+
+            _navDotItems.Add((h, dot));
+            WindowNavDotsPanel.Children.Add(hitTarget);
+        }
+    }
+
+    private void ApplyNavDotStatesInPlace(IntPtr activeHwnd, bool animate)
+    {
+        for (int i = 0; i < _navDotItems.Count; i++)
+        {
+            var (hwnd, dot) = _navDotItems[i];
+            bool isActive = hwnd == activeHwnd;
+            double targetWidth = isActive ? 22 : 7;
+
+            dot.Background = isActive ? _navActiveBrush : NavDotInactiveBrush;
+
+            if (Math.Abs(dot.Width - targetWidth) > 0.5)
+            {
+                double fromWidth = dot.Width;
+                dot.Width = targetWidth;
+                if (animate)
+                {
+                    var anim = new DoubleAnimation(fromWidth, targetWidth, TimeSpan.FromMilliseconds(140))
+                    {
+                        EasingFunction = NavEaseOut,
+                        FillBehavior = FillBehavior.Stop
+                    };
+                    Timeline.SetDesiredFrameRate(anim, 30);
+                    dot.BeginAnimation(WidthProperty, anim);
+                }
+            }
+        }
+    }
+
+    private void FocusOrToggleWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !Win32.IsWindow(hwnd))
+        {
+            UpdateWindowNavigator();
+            return;
+        }
+
+        if (hwnd == _navActiveHwnd && !Win32.IsIconic(hwnd))
+        {
+            Win32.ShowWindow(hwnd, Win32.SW_MINIMIZE);
+        }
+        else
+        {
+            if (Win32.IsIconic(hwnd))
+                Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
+            Win32.SetForegroundWindow(hwnd);
+        }
+    }
+
+    private void ShowNavDotContextMenu(FrameworkElement anchor, IntPtr hwnd)
+    {
+        var menu = new ContextMenu();
+
+        var miFocus = new MenuItem { Header = "Traer al frente" };
+        miFocus.Click += (_, _) =>
+        {
+            if (Win32.IsIconic(hwnd)) Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
+            Win32.SetForegroundWindow(hwnd);
+        };
+
+        var miMin = new MenuItem { Header = "Minimizar" };
+        miMin.Click += (_, _) => Win32.ShowWindow(hwnd, Win32.SW_MINIMIZE);
+
+        var miClose = new MenuItem { Header = "Cerrar ventana" };
+        miClose.Click += (_, _) => _tracker.CloseWindow(hwnd);
+
+        menu.Items.Add(miFocus);
+        menu.Items.Add(miMin);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(miClose);
+
+        menu.PlacementTarget = anchor;
+        menu.IsOpen = true;
+    }
+
+    private void WindowNavigatorPill_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_navRenderedHwnds.Count <= 1) return;
+
+        int curIdx = _navRenderedHwnds.IndexOf(_navActiveHwnd);
+        int step = e.Delta < 0 ? 1 : -1;
+        int nextIdx = curIdx < 0
+            ? 0
+            : (curIdx + step + _navRenderedHwnds.Count) % _navRenderedHwnds.Count;
+
+        IntPtr nextHwnd = _navRenderedHwnds[nextIdx];
+        if (Win32.IsIconic(nextHwnd))
+            Win32.ShowWindow(nextHwnd, Win32.SW_RESTORE);
+        Win32.SetForegroundWindow(nextHwnd);
     }
 
     private void ApplyBluetoothVisual(int connectedCount, int? batteryPercent, string tooltip)
@@ -783,6 +1046,8 @@ public partial class TopBarWindow : Window
     {
         e.Handled = true;
         _tracker.CloseWindow(_lastActiveHwnd);
+        UpdateAdaptiveBackdrop(scheduleSettle: true);
+        UpdateWindowNavigator();
     }
 
     private void MacMinimize_Click(object sender, MouseButtonEventArgs e)
@@ -790,6 +1055,7 @@ public partial class TopBarWindow : Window
         e.Handled = true;
         _tracker.MinimizeWindow(_lastActiveHwnd);
         UpdateAdaptiveBackdrop(scheduleSettle: true);
+        UpdateWindowNavigator();
     }
 
     private IntPtr ResolveActiveTargetHwnd()
@@ -802,6 +1068,7 @@ public partial class TopBarWindow : Window
         e.Handled = true;
         _tracker.ToggleMaximizeWindow(_lastActiveHwnd);
         UpdateAdaptiveBackdrop(scheduleSettle: true);
+        UpdateWindowNavigator();
     }
 
     private void MacMaximize_RightClick(object sender, MouseButtonEventArgs e)
@@ -885,7 +1152,8 @@ public partial class TopBarWindow : Window
 
     private void ClockPill_Click(object sender, MouseButtonEventArgs e)
     {
-        _toggleCalendar();
+        Point center = ClockPill.TranslatePoint(new Point(ClockPill.ActualWidth / 2.0, 0), this);
+        _toggleCalendar(Left + center.X);
     }
 
     // --- Right Pills -> QuickFlyoutWindow + ControlCenter ---

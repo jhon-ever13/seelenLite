@@ -235,12 +235,23 @@
             </Border>
         </StackPanel>
 
-        <!-- CENTER: Date & Time Pill -->
-        <Border x:Name="ClockPill" Grid.Column="1" Style="{StaticResource PillBorder}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14,0" MouseLeftButtonUp="ClockPill_Click" ToolTip="Abrir calendario">
-            <TextBlock x:Name="ClockText" Text="jue. 17 dic., 01:09 PM" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontWeight="SemiBold" FontSize="11.5" Foreground="#F9E2AF" VerticalAlignment="Center"/>
+        <!-- CENTER: Open Windows Carousel Navigator [ ● ● ● ━━━ ] -->
+        <Border x:Name="WindowNavigatorPill"
+                Grid.Column="1"
+                Style="{StaticResource PillBorder}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Padding="10,0"
+                Cursor="Arrow"
+                MouseWheel="WindowNavigatorPill_MouseWheel"
+                ToolTip="Ventanas abiertas (clic: cambiar | rueda: anterior/siguiente)">
+            <StackPanel x:Name="WindowNavDotsPanel"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"/>
         </Border>
 
-        <!-- RIGHT: Keyboard, Bluetooth, Network, Volume, Power, Notifications, Control Center -->
+        <!-- RIGHT: Keyboard, Bluetooth, Network, Volume, Power, Notifications, Date/Time, Control Center -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
             <!-- Keyboard Layout -->
             <Border x:Name="KeyboardPill" Style="{StaticResource PillBorder}" Padding="10,0" MouseLeftButtonUp="KeyboardPill_Click" ToolTip="Distribución de teclado (clic para cambiar)">
@@ -273,6 +284,11 @@
             <!-- Notifications -->
             <Border x:Name="NotificationsPill" Style="{StaticResource IconPillBorder}" MouseLeftButtonUp="NotificationsPill_Click" ToolTip="Notificaciones">
                 <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+
+            <!-- Date & Time Pill (right before Control Center) -->
+            <Border x:Name="ClockPill" Style="{StaticResource PillBorder}" Padding="11,0" MouseLeftButtonUp="ClockPill_Click" ToolTip="Abrir calendario">
+                <TextBlock x:Name="ClockText" Text="mié 30 dic, 06:46 PM" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontWeight="SemiBold" FontSize="11.2" Foreground="#F9E2AF" VerticalAlignment="Center"/>
             </Border>
 
             <!-- Control Center / Acceso fácil -->

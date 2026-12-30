@@ -267,7 +267,7 @@ public partial class App : Application
         }
     }
 
-    private void ToggleCalendar()
+    private void ToggleCalendar(double anchorCenterX)
     {
         if (_controlCenter?.IsVisible == true)
             _controlCenter.Hide();
@@ -288,7 +288,7 @@ public partial class App : Application
         }
 
         _popupReclaimTimer?.Stop();
-        _calendarPopup.TogglePopup();
+        _calendarPopup.TogglePopup(anchorCenterX);
         SyncPopupReclaimTimer();
     }
 

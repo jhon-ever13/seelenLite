@@ -153,6 +153,7 @@ public partial class SettingsWindow : Window
             ModUserCheck.IsChecked = _settings.ShowUserPill;
             ModMacControlsCheck.IsChecked = _settings.ShowMacControls;
             ModActiveWinCheck.IsChecked = _settings.ShowActiveWindow;
+            ModWindowNavCheck.IsChecked = _settings.ShowWindowNavigator;
             ModKeyboardCheck.IsChecked = _settings.ShowKeyboardLayout;
             ModBluetoothCheck.IsChecked = _settings.ShowBluetooth;
             ModNetworkCheck.IsChecked = _settings.ShowNetwork;
@@ -229,6 +230,7 @@ public partial class SettingsWindow : Window
         _settings.ShowUserPill = ModUserCheck.IsChecked == true;
         _settings.ShowMacControls = ModMacControlsCheck.IsChecked == true;
         _settings.ShowActiveWindow = ModActiveWinCheck.IsChecked == true;
+        _settings.ShowWindowNavigator = ModWindowNavCheck.IsChecked == true;
         _settings.ShowKeyboardLayout = ModKeyboardCheck.IsChecked == true;
         _settings.ShowBluetooth = ModBluetoothCheck.IsChecked == true;
         _settings.ShowNetwork = ModNetworkCheck.IsChecked == true;

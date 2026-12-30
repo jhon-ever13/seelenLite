@@ -816,6 +816,7 @@
                                     <CheckBox x:Name="ModUserCheck" Content="Usuario (izquierda)" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                     <CheckBox x:Name="ModMacControlsCheck" Content="Controles macOS (● ● ●)" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                     <CheckBox x:Name="ModActiveWinCheck" Content="Ventana activa" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
+                                    <CheckBox x:Name="ModWindowNavCheck" Content="Navegador central (● ● ━━━)" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                     <CheckBox x:Name="ModKeyboardCheck" Content="Distribución de teclado" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                     <CheckBox x:Name="ModBluetoothCheck" Content="Bluetooth" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                     <CheckBox x:Name="ModNetworkCheck" Content="Wi-Fi / Red" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SeelenLite")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+61dc219807931afb2f1f3ec1829e752b77d5e872")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+5a90d4d4f41a10c57cdcdf37e0d5013a2f83d56a")]
 [assembly: System.Reflection.AssemblyProductAttribute("SeelenLite")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SeelenLite")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

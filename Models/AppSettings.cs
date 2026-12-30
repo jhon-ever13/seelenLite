@@ -28,6 +28,7 @@ public class AppSettings
     public bool ShowUserPill { get; set; } = true;
     public bool ShowMacControls { get; set; } = true;
     public bool ShowActiveWindow { get; set; } = true;
+    public bool ShowWindowNavigator { get; set; } = true;
     public bool ShowKeyboardLayout { get; set; } = true;
     public bool ShowBluetooth { get; set; } = true;
     public bool ShowNetwork { get; set; } = true;

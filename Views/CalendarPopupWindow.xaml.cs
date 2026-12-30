@@ -54,6 +54,7 @@ public partial class CalendarPopupWindow : Window
     private DateTime _selectedDate;
     private DateTime _lastHeaderDate = DateTime.MinValue;
     private DateTime _lastClosedAt = DateTime.MinValue;
+    private double _lastAnchorCenterX;
     private IntPtr _hwnd;
     private bool _isClosing;
     private bool _isProgrammaticHide;
@@ -124,7 +125,7 @@ public partial class CalendarPopupWindow : Window
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32.MakeToolWindow(_hwnd);
-        PositionWindow();
+        PositionWindow(_lastAnchorCenterX);
     }
 
     protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
@@ -200,13 +201,22 @@ public partial class CalendarPopupWindow : Window
         CardTransform.BeginAnimation(TranslateTransform.YProperty, null);
     }
 
-    private void PositionWindow()
+    private void PositionWindow(double anchorCenterX = 0)
     {
-        Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
+        double screenWidth = SystemParameters.PrimaryScreenWidth;
+        double minLeft = 4;
+        double maxLeft = Math.Max(minLeft, screenWidth - Width - 4);
+        double desiredLeft = anchorCenterX > 0
+            ? anchorCenterX - (Width / 2.0)
+            : maxLeft;
+
+        Left = Math.Clamp(desiredLeft, minLeft, maxLeft);
         Top = 42;
     }
 
-    public void TogglePopup()
+    public void TogglePopup() => TogglePopup(_lastAnchorCenterX);
+
+    public void TogglePopup(double anchorCenterX)
     {
         if (IsVisible)
         {
@@ -218,12 +228,13 @@ public partial class CalendarPopupWindow : Window
         if ((DateTime.UtcNow - _lastClosedAt).TotalMilliseconds < 240)
             return;
 
+        _lastAnchorCenterX = anchorCenterX;
         _displayMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
         _selectedDate = DateTime.Today;
         _lastHeaderDate = DateTime.MinValue;
         UpdateClockHeader();
         UpdateCalendarGrid();
-        PositionWindow();
+        PositionWindow(anchorCenterX);
 
         StopAnimations();
         Opacity = 0;
