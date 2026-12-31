@@ -64,20 +64,10 @@ public partial class TopBarWindow : Window
         CreateFrozenBrush(148, 226, 213), // Aguamarina (#94E2D5)
         CreateFrozenBrush(180, 190, 254), // Índigo pastel (#B4BEFE)
     ];
-    private static readonly SolidColorBrush[] NavPaletteSoft =
-    [
-        CreateFrozenBrush(137, 180, 250, 178),
-        CreateFrozenBrush(203, 166, 247, 178),
-        CreateFrozenBrush(243, 139, 168, 178),
-        CreateFrozenBrush(250, 179, 135, 178),
-        CreateFrozenBrush(166, 227, 161, 178),
-        CreateFrozenBrush(137, 220, 235, 178),
-        CreateFrozenBrush(249, 226, 175, 178),
-        CreateFrozenBrush(245, 194, 231, 178),
-        CreateFrozenBrush(148, 226, 213, 178),
-        CreateFrozenBrush(180, 190, 254, 178),
-    ];
     private static readonly CubicEase NavEaseOut = CreateFrozenEase(EasingMode.EaseOut);
+    private static readonly CubicEase NavEaseInOut = CreateFrozenEase(EasingMode.EaseInOut);
+    private static readonly BackEase NavExpandSpringEase = CreateFrozenBackEase(0.24);
+    private static readonly DoubleAnimation TextSwitchFadeAnim = CreateFrozenFadeAnim(0.38, 1.0, 200);
 
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
@@ -137,7 +127,7 @@ public partial class TopBarWindow : Window
     private readonly HashSet<IntPtr> _navSeenHwnds = new();
     private readonly List<IntPtr> _navStaleHwnds = new();
     private readonly List<IntPtr> _navRenderedHwnds = new();
-    private readonly List<(IntPtr Hwnd, Border Dot, int ColorIndex)> _navDotItems = new();
+    private readonly List<(IntPtr Hwnd, Border Dot, ScaleTransform Scale, int ColorIndex)> _navDotItems = new();
     private long _nextNavOrder;
     private IntPtr _navActiveHwnd = IntPtr.Zero;
 
@@ -204,6 +194,25 @@ public partial class TopBarWindow : Window
         var ease = new CubicEase { EasingMode = mode };
         ease.Freeze();
         return ease;
+    }
+
+    private static BackEase CreateFrozenBackEase(double amplitude)
+    {
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = amplitude };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static DoubleAnimation CreateFrozenFadeAnim(double from, double to, int durationMs)
+    {
+        var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(durationMs))
+        {
+            EasingFunction = CreateFrozenEase(EasingMode.EaseOut),
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(anim, 60);
+        anim.Freeze();
+        return anim;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -413,16 +422,25 @@ public partial class TopBarWindow : Window
         _lastActiveHwnd = fgHwnd;
         _windowManager.ApplyActiveWindowStyle(fgHwnd, _settings);
 
-        if (ActiveAppNameText.Text != appName)
+        bool appChanged = ActiveAppNameText.Text != appName;
+        if (appChanged)
+        {
             ActiveAppNameText.Text = appName;
+            ActiveAppNameText.BeginAnimation(OpacityProperty, TextSwitchFadeAnim);
+        }
 
         if (ActiveWindowTitleText.Text != title)
+        {
             ActiveWindowTitleText.Text = title;
+            ActiveWindowTitleText.BeginAnimation(OpacityProperty, TextSwitchFadeAnim);
+        }
 
         if (icon != null && !ReferenceEquals(_lastAppIcon, icon))
         {
             _lastAppIcon = icon;
             ActiveAppIcon.Source = icon;
+            if (appChanged)
+                ActiveAppIcon.BeginAnimation(OpacityProperty, TextSwitchFadeAnim);
         }
 
         UpdateAdaptiveBackdrop(scheduleSettle: true);
@@ -486,13 +504,14 @@ public partial class TopBarWindow : Window
         _lastBackdropActive = active;
         _lastBackdropColor = targetColor;
 
-        // Smooth 150ms transition (30fps, zero shader)
+        // Silky 260ms eased backdrop color cross-fade (60fps only during transition, 0% idle CPU)
         AdaptiveBackdropBrush.Color = targetColor;
-        var anim = new ColorAnimation(fromColor, targetColor, TimeSpan.FromMilliseconds(150))
+        var anim = new ColorAnimation(fromColor, targetColor, TimeSpan.FromMilliseconds(260))
         {
+            EasingFunction = NavEaseInOut,
             FillBehavior = FillBehavior.Stop
         };
-        Timeline.SetDesiredFrameRate(anim, 30);
+        Timeline.SetDesiredFrameRate(anim, 60);
         AdaptiveBackdropBrush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
 
         if (!active)
@@ -867,16 +886,20 @@ public partial class TopBarWindow : Window
             IntPtr h = handles[i];
             bool isActive = h == activeHwnd;
             int colorIdx = (int)((_navWindowOrder[h] - 1) % NavPaletteFull.Length);
+            var scale = new ScaleTransform(1.0, 1.0);
 
             var dot = new Border
             {
-                Width = isActive ? 22 : 8,
+                Width = isActive ? 24 : 8,
                 Height = 8,
                 CornerRadius = new CornerRadius(4),
                 Margin = new Thickness(3.5, 0, 3.5, 0),
-                Background = isActive ? NavPaletteFull[colorIdx] : NavPaletteSoft[colorIdx],
+                Background = NavPaletteFull[colorIdx],
+                Opacity = isActive ? 1.0 : 0.60,
                 BorderBrush = isActive ? NavActiveRimBrush : BackdropTransparentBrush,
                 BorderThickness = new Thickness(0.8),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = scale,
                 Cursor = System.Windows.Input.Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -891,10 +914,9 @@ public partial class TopBarWindow : Window
             };
 
             IntPtr capturedHwnd = h;
-            int capturedColorIdx = colorIdx;
             hitTarget.MouseEnter += (_, _) =>
             {
-                dot.Background = NavPaletteFull[capturedColorIdx];
+                AnimateDotHover(dot, scale, isHovering: true, isActive: capturedHwnd == _navActiveHwnd);
                 string title = Win32.GetWindowTitle(capturedHwnd);
                 if (string.IsNullOrWhiteSpace(title)) title = "Ventana";
                 hitTarget.ToolTip = capturedHwnd == _navActiveHwnd
@@ -903,9 +925,7 @@ public partial class TopBarWindow : Window
             };
             hitTarget.MouseLeave += (_, _) =>
             {
-                dot.Background = capturedHwnd == _navActiveHwnd
-                    ? NavPaletteFull[capturedColorIdx]
-                    : NavPaletteSoft[capturedColorIdx];
+                AnimateDotHover(dot, scale, isHovering: false, isActive: capturedHwnd == _navActiveHwnd);
             };
             hitTarget.MouseLeftButtonUp += (_, args) =>
             {
@@ -918,35 +938,104 @@ public partial class TopBarWindow : Window
                 ShowNavDotContextMenu(hitTarget, capturedHwnd);
             };
 
-            _navDotItems.Add((h, dot, colorIdx));
+            _navDotItems.Add((h, dot, scale, colorIdx));
             WindowNavDotsPanel.Children.Add(hitTarget);
         }
+    }
+
+    private static void AnimateDotHover(Border dot, ScaleTransform scale, bool isHovering, bool isActive)
+    {
+        double targetOpacity = isActive ? 1.0 : (isHovering ? 0.94 : 0.60);
+        double targetScale = isHovering ? (isActive ? 1.06 : 1.22) : 1.0;
+
+        double fromOpacity = dot.Opacity;
+        dot.Opacity = targetOpacity;
+        var opAnim = new DoubleAnimation(fromOpacity, targetOpacity, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = NavEaseOut,
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(opAnim, 60);
+        dot.BeginAnimation(OpacityProperty, opAnim);
+
+        double fromScale = scale.ScaleX;
+        scale.ScaleX = targetScale;
+        scale.ScaleY = targetScale;
+        var scAnim = new DoubleAnimation(fromScale, targetScale, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = NavEaseOut,
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(scAnim, 60);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, scAnim);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, scAnim);
     }
 
     private void ApplyNavDotStatesInPlace(IntPtr activeHwnd, bool animate)
     {
         for (int i = 0; i < _navDotItems.Count; i++)
         {
-            var (hwnd, dot, colorIdx) = _navDotItems[i];
+            var (hwnd, dot, scale, colorIdx) = _navDotItems[i];
             bool isActive = hwnd == activeHwnd;
-            double targetWidth = isActive ? 22 : 8;
+            double targetWidth = isActive ? 24 : 8;
+            double targetOpacity = isActive ? 1.0 : 0.60;
 
-            dot.Background = isActive ? NavPaletteFull[colorIdx] : NavPaletteSoft[colorIdx];
+            dot.Background = NavPaletteFull[colorIdx];
             dot.BorderBrush = isActive ? NavActiveRimBrush : BackdropTransparentBrush;
 
-            if (Math.Abs(dot.Width - targetWidth) > 0.5)
+            // Read ActualWidth so mid-animation switches glide seamlessly instead of jumping
+            double currentWidth = dot.ActualWidth > 0 ? dot.ActualWidth : dot.Width;
+            double currentOpacity = dot.Opacity;
+
+            if (Math.Abs(currentWidth - targetWidth) > 0.4)
             {
-                double fromWidth = dot.Width;
                 dot.Width = targetWidth;
                 if (animate)
                 {
-                    var anim = new DoubleAnimation(fromWidth, targetWidth, TimeSpan.FromMilliseconds(140))
+                    var widthAnim = new DoubleAnimation(
+                        currentWidth,
+                        targetWidth,
+                        TimeSpan.FromMilliseconds(isActive ? 300 : 250))
+                    {
+                        EasingFunction = isActive ? NavExpandSpringEase : NavEaseInOut,
+                        FillBehavior = FillBehavior.Stop
+                    };
+                    Timeline.SetDesiredFrameRate(widthAnim, 60);
+                    dot.BeginAnimation(WidthProperty, widthAnim);
+                }
+            }
+
+            if (Math.Abs(currentOpacity - targetOpacity) > 0.02)
+            {
+                dot.Opacity = targetOpacity;
+                if (animate)
+                {
+                    var opAnim = new DoubleAnimation(currentOpacity, targetOpacity, TimeSpan.FromMilliseconds(240))
+                    {
+                        EasingFunction = NavEaseInOut,
+                        FillBehavior = FillBehavior.Stop
+                    };
+                    Timeline.SetDesiredFrameRate(opAnim, 60);
+                    dot.BeginAnimation(OpacityProperty, opAnim);
+                }
+            }
+
+            // Reset any hover scale smoothly on active switch
+            if (Math.Abs(scale.ScaleX - 1.0) > 0.01)
+            {
+                double fromS = scale.ScaleX;
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+                if (animate)
+                {
+                    var scAnim = new DoubleAnimation(fromS, 1.0, TimeSpan.FromMilliseconds(180))
                     {
                         EasingFunction = NavEaseOut,
                         FillBehavior = FillBehavior.Stop
                     };
-                    Timeline.SetDesiredFrameRate(anim, 30);
-                    dot.BeginAnimation(WidthProperty, anim);
+                    Timeline.SetDesiredFrameRate(scAnim, 60);
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, scAnim);
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, scAnim);
                 }
             }
         }
@@ -962,10 +1051,15 @@ public partial class TopBarWindow : Window
 
         if (hwnd == _navActiveHwnd && !Win32.IsIconic(hwnd))
         {
+            _navActiveHwnd = IntPtr.Zero;
+            ApplyNavDotStatesInPlace(IntPtr.Zero, animate: true);
             Win32.ShowWindow(hwnd, Win32.SW_MINIMIZE);
         }
         else
         {
+            // Start the smooth pill morph immediately on click (zero perceived lag)
+            _navActiveHwnd = hwnd;
+            ApplyNavDotStatesInPlace(hwnd, animate: true);
             if (Win32.IsIconic(hwnd))
                 Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
             Win32.SetForegroundWindow(hwnd);
@@ -1009,6 +1103,8 @@ public partial class TopBarWindow : Window
             : (curIdx + step + _navRenderedHwnds.Count) % _navRenderedHwnds.Count;
 
         IntPtr nextHwnd = _navRenderedHwnds[nextIdx];
+        _navActiveHwnd = nextHwnd;
+        ApplyNavDotStatesInPlace(nextHwnd, animate: true);
         if (Win32.IsIconic(nextHwnd))
             Win32.ShowWindow(nextHwnd, Win32.SW_RESTORE);
         Win32.SetForegroundWindow(nextHwnd);
