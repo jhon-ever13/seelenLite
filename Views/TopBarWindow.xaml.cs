@@ -300,6 +300,12 @@ public partial class TopBarWindow : Window
         });
     }
 
+    public void BringToFront()
+    {
+        if (_hwnd != IntPtr.Zero && !_isClosing)
+            Win32.EnsureTopmost(_hwnd);
+    }
+
     public void ReassertTopBar()
     {
         if (_hwnd == IntPtr.Zero || _isClosing) return;
@@ -1057,12 +1063,9 @@ public partial class TopBarWindow : Window
         }
         else
         {
-            // Start the smooth pill morph immediately on click (zero perceived lag)
             _navActiveHwnd = hwnd;
             ApplyNavDotStatesInPlace(hwnd, animate: true);
-            if (Win32.IsIconic(hwnd))
-                Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
-            Win32.SetForegroundWindow(hwnd);
+            Win32.ActivateWindow(hwnd);
         }
     }
 
@@ -1105,9 +1108,7 @@ public partial class TopBarWindow : Window
         IntPtr nextHwnd = _navRenderedHwnds[nextIdx];
         _navActiveHwnd = nextHwnd;
         ApplyNavDotStatesInPlace(nextHwnd, animate: true);
-        if (Win32.IsIconic(nextHwnd))
-            Win32.ShowWindow(nextHwnd, Win32.SW_RESTORE);
-        Win32.SetForegroundWindow(nextHwnd);
+        Win32.ActivateWindow(nextHwnd);
     }
 
     private void ApplyBluetoothVisual(int connectedCount, int? batteryPercent, string tooltip)

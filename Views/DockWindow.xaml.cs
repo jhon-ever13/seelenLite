@@ -54,6 +54,12 @@ public partial class DockWindow : Window
 
     public bool IsHidden => _isHidden;
 
+    public void BringToFrontIfVisible()
+    {
+        if (!_isHidden && IsVisible && _hwnd != IntPtr.Zero && !_isClosing)
+            Win32.EnsureTopmost(_hwnd);
+    }
+
     private readonly AppSettings _settings;
     private readonly WindowTrackerService _tracker;
     private readonly Action _openSettings;
@@ -810,9 +816,7 @@ public partial class DockWindow : Window
             }
             else
             {
-                if (Win32.IsIconic(tag.Hwnd))
-                    Win32.ShowWindow(tag.Hwnd, Win32.SW_RESTORE);
-                Win32.SetForegroundWindow(tag.Hwnd);
+                Win32.ActivateWindow(tag.Hwnd);
             }
             return;
         }

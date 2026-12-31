@@ -211,6 +211,21 @@ public static class Win32
 
     private const uint CLR_INVALID = 0xFFFFFFFF;
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool fAltTab);
+
+    /// <summary>
+    /// Reliably restores (if minimized) and brings a target window to the foreground.
+    /// </summary>
+    public static void ActivateWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+        if (!SetForegroundWindow(hwnd))
+            SwitchToThisWindow(hwnd, true);
+    }
+
     /// <summary>
     /// Samples the dominant top-strip color of a maximized / full-width window right below the TopBar.
     /// Returns false when on Desktop or when the window is not maximized/full-width (keeping TopBar transparent).
