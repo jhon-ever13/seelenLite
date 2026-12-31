@@ -48,13 +48,35 @@ public partial class TopBarWindow : Window
     private static readonly SolidColorBrush BackdropLightSeamBrush = CreateFrozenBrush(0, 0, 0, 28);
     private static readonly SolidColorBrush BackdropTransparentBrush = CreateFrozenBrush(0, 0, 0, 0);
 
-    // Frozen center window navigator [ ● ● ● ━━━ ] brushes & ease
-    private static readonly SolidColorBrush NavDotInactiveBrush = CreateFrozenBrush(206, 216, 236, 175);
-    private static readonly SolidColorBrush NavDotHoverBrush = CreateFrozenBrush(240, 246, 255, 235);
-    private static readonly SolidColorBrush NavDotActiveCatBrush = CreateFrozenBrush(149, 168, 255);
-    private static readonly SolidColorBrush NavDotActiveOceanBrush = CreateFrozenBrush(96, 197, 255);
-    private static readonly SolidColorBrush NavDotActiveMacBrush = CreateFrozenBrush(137, 180, 250);
-    private static readonly SolidColorBrush NavDotActiveMonoBrush = CreateFrozenBrush(242, 245, 250);
+    // Frozen center window navigator [ ● ● ● ━━━ ] multi-color palette & ease (zero runtime allocations)
+    private static readonly SolidColorBrush NavDotEmptyBrush = CreateFrozenBrush(206, 216, 236, 150);
+    private static readonly SolidColorBrush NavActiveRimBrush = CreateFrozenBrush(255, 255, 255, 115);
+    private static readonly SolidColorBrush[] NavPaletteFull =
+    [
+        CreateFrozenBrush(137, 180, 250), // Azul cielo (#89B4FA)
+        CreateFrozenBrush(203, 166, 247), // Lavanda (#CBA6F7)
+        CreateFrozenBrush(243, 139, 168), // Rosa coral (#F38BA8)
+        CreateFrozenBrush(250, 179, 135), // Durazno (#FAB387)
+        CreateFrozenBrush(166, 227, 161), // Verde menta (#A6E3A1)
+        CreateFrozenBrush(137, 220, 235), // Cian cielo (#89DCEB)
+        CreateFrozenBrush(249, 226, 175), // Amarillo suave (#F9E2AF)
+        CreateFrozenBrush(245, 194, 231), // Flamingo (#F5C2E7)
+        CreateFrozenBrush(148, 226, 213), // Aguamarina (#94E2D5)
+        CreateFrozenBrush(180, 190, 254), // Índigo pastel (#B4BEFE)
+    ];
+    private static readonly SolidColorBrush[] NavPaletteSoft =
+    [
+        CreateFrozenBrush(137, 180, 250, 178),
+        CreateFrozenBrush(203, 166, 247, 178),
+        CreateFrozenBrush(243, 139, 168, 178),
+        CreateFrozenBrush(250, 179, 135, 178),
+        CreateFrozenBrush(166, 227, 161, 178),
+        CreateFrozenBrush(137, 220, 235, 178),
+        CreateFrozenBrush(249, 226, 175, 178),
+        CreateFrozenBrush(245, 194, 231, 178),
+        CreateFrozenBrush(148, 226, 213, 178),
+        CreateFrozenBrush(180, 190, 254, 178),
+    ];
     private static readonly CubicEase NavEaseOut = CreateFrozenEase(EasingMode.EaseOut);
 
     private readonly AppSettings _settings;
@@ -115,10 +137,9 @@ public partial class TopBarWindow : Window
     private readonly HashSet<IntPtr> _navSeenHwnds = new();
     private readonly List<IntPtr> _navStaleHwnds = new();
     private readonly List<IntPtr> _navRenderedHwnds = new();
-    private readonly List<(IntPtr Hwnd, Border Dot)> _navDotItems = new();
+    private readonly List<(IntPtr Hwnd, Border Dot, int ColorIndex)> _navDotItems = new();
     private long _nextNavOrder;
     private IntPtr _navActiveHwnd = IntPtr.Zero;
-    private SolidColorBrush _navActiveBrush = NavDotActiveCatBrush;
 
     public void SetExplorerRestartCallback(Action callback) => _onExplorerRestarted = callback;
 
@@ -635,25 +656,21 @@ public partial class TopBarWindow : Window
                 ActiveAppNameText.Foreground = MonoAppBrush;
                 ClockText.Foreground = MonoClockBrush;
                 KeyboardText.Foreground = MonoKeyBrush;
-                _navActiveBrush = NavDotActiveMonoBrush;
                 break;
             case "OceanBlue":
                 ActiveAppNameText.Foreground = OceanAppBrush;
                 ClockText.Foreground = OceanClockBrush;
                 KeyboardText.Foreground = OceanKeyBrush;
-                _navActiveBrush = NavDotActiveOceanBrush;
                 break;
             case "MacOSDark":
                 ActiveAppNameText.Foreground = MacAppBrush;
                 ClockText.Foreground = MacClockBrush;
                 KeyboardText.Foreground = MacKeyBrush;
-                _navActiveBrush = NavDotActiveMacBrush;
                 break;
             default:
                 ActiveAppNameText.Foreground = CatAppBrush;
                 ClockText.Foreground = CatClockBrush;
                 KeyboardText.Foreground = CatKeyBrush;
-                _navActiveBrush = NavDotActiveCatBrush;
                 break;
         }
 
@@ -839,7 +856,7 @@ public partial class TopBarWindow : Window
                 Height = 7,
                 CornerRadius = new CornerRadius(3.5),
                 Margin = new Thickness(3, 0, 3, 0),
-                Background = NavDotInactiveBrush,
+                Background = NavDotEmptyBrush,
                 ToolTip = "Escritorio (sin ventanas abiertas)"
             });
             return;
@@ -849,14 +866,17 @@ public partial class TopBarWindow : Window
         {
             IntPtr h = handles[i];
             bool isActive = h == activeHwnd;
+            int colorIdx = (int)((_navWindowOrder[h] - 1) % NavPaletteFull.Length);
 
             var dot = new Border
             {
-                Width = isActive ? 22 : 7,
-                Height = 7,
-                CornerRadius = new CornerRadius(3.5),
+                Width = isActive ? 22 : 8,
+                Height = 8,
+                CornerRadius = new CornerRadius(4),
                 Margin = new Thickness(3.5, 0, 3.5, 0),
-                Background = isActive ? _navActiveBrush : NavDotInactiveBrush,
+                Background = isActive ? NavPaletteFull[colorIdx] : NavPaletteSoft[colorIdx],
+                BorderBrush = isActive ? NavActiveRimBrush : BackdropTransparentBrush,
+                BorderThickness = new Thickness(0.8),
                 Cursor = System.Windows.Input.Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -871,10 +891,10 @@ public partial class TopBarWindow : Window
             };
 
             IntPtr capturedHwnd = h;
+            int capturedColorIdx = colorIdx;
             hitTarget.MouseEnter += (_, _) =>
             {
-                if (capturedHwnd != _navActiveHwnd)
-                    dot.Background = NavDotHoverBrush;
+                dot.Background = NavPaletteFull[capturedColorIdx];
                 string title = Win32.GetWindowTitle(capturedHwnd);
                 if (string.IsNullOrWhiteSpace(title)) title = "Ventana";
                 hitTarget.ToolTip = capturedHwnd == _navActiveHwnd
@@ -883,7 +903,9 @@ public partial class TopBarWindow : Window
             };
             hitTarget.MouseLeave += (_, _) =>
             {
-                dot.Background = capturedHwnd == _navActiveHwnd ? _navActiveBrush : NavDotInactiveBrush;
+                dot.Background = capturedHwnd == _navActiveHwnd
+                    ? NavPaletteFull[capturedColorIdx]
+                    : NavPaletteSoft[capturedColorIdx];
             };
             hitTarget.MouseLeftButtonUp += (_, args) =>
             {
@@ -896,7 +918,7 @@ public partial class TopBarWindow : Window
                 ShowNavDotContextMenu(hitTarget, capturedHwnd);
             };
 
-            _navDotItems.Add((h, dot));
+            _navDotItems.Add((h, dot, colorIdx));
             WindowNavDotsPanel.Children.Add(hitTarget);
         }
     }
@@ -905,11 +927,12 @@ public partial class TopBarWindow : Window
     {
         for (int i = 0; i < _navDotItems.Count; i++)
         {
-            var (hwnd, dot) = _navDotItems[i];
+            var (hwnd, dot, colorIdx) = _navDotItems[i];
             bool isActive = hwnd == activeHwnd;
-            double targetWidth = isActive ? 22 : 7;
+            double targetWidth = isActive ? 22 : 8;
 
-            dot.Background = isActive ? _navActiveBrush : NavDotInactiveBrush;
+            dot.Background = isActive ? NavPaletteFull[colorIdx] : NavPaletteSoft[colorIdx];
+            dot.BorderBrush = isActive ? NavActiveRimBrush : BackdropTransparentBrush;
 
             if (Math.Abs(dot.Width - targetWidth) > 0.5)
             {
