@@ -281,9 +281,29 @@
                 <TextBlock x:Name="PowerIcon" Text="&#xE83E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#94E2D5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
 
-            <!-- Notifications -->
-            <Border x:Name="NotificationsPill" Style="{StaticResource IconPillBorder}" MouseLeftButtonUp="NotificationsPill_Click" ToolTip="Notificaciones">
-                <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <!-- Notifications (expands cleanly with unread badge count when notifications arrive) -->
+            <Border x:Name="NotificationsPill" Style="{StaticResource PillBorder}" MinWidth="28" Padding="0" MouseLeftButtonUp="NotificationsPill_Click" ToolTip="Notificaciones">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock x:Name="NotificationsIcon" Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border x:Name="NotificationsCountBadge"
+                            Visibility="Collapsed"
+                            Background="#D9F38BA8"
+                            CornerRadius="7"
+                            MinWidth="15"
+                            Height="15"
+                            Padding="4,0"
+                            Margin="4,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="NotificationsCountText"
+                                   Text="1"
+                                   FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold"
+                                   FontWeight="Bold"
+                                   FontSize="9.5"
+                                   Foreground="#121622"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+                </StackPanel>
             </Border>
 
             <!-- Date & Time Pill (right before Control Center) -->

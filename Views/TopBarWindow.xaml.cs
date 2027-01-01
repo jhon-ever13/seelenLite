@@ -73,6 +73,7 @@ public partial class TopBarWindow : Window
     private readonly WindowTrackerService _tracker;
     private readonly SystemStatusService _statusService;
     private readonly WindowManagerService _windowManager;
+    private readonly NotificationService _notifications;
     private readonly Action<double> _toggleCalendar;
     private readonly Action _toggleControlCenter;
     private readonly Action<QuickFlyoutMode, double, IntPtr> _toggleQuickFlyout;
@@ -102,6 +103,8 @@ public partial class TopBarWindow : Window
     private string _lastBtText = string.Empty;
     private string _lastBtTooltip = string.Empty;
     private int _lastBtStateKey = -1;
+    private int _lastUnreadNotifCount = -1;
+    private string _lastNotifTooltip = string.Empty;
     private ImageSource? _lastAppIcon;
 
     private const int EXIT_HOTKEY_ID = 9001;
@@ -138,6 +141,7 @@ public partial class TopBarWindow : Window
         WindowTrackerService tracker,
         SystemStatusService statusService,
         WindowManagerService windowManager,
+        NotificationService notifications,
         Action<double> toggleCalendar,
         Action toggleControlCenter,
         Action<QuickFlyoutMode, double, IntPtr> toggleQuickFlyout,
@@ -149,6 +153,7 @@ public partial class TopBarWindow : Window
         _tracker = tracker;
         _statusService = statusService;
         _windowManager = windowManager;
+        _notifications = notifications;
         _toggleCalendar = toggleCalendar;
         _toggleControlCenter = toggleControlCenter;
         _toggleQuickFlyout = toggleQuickFlyout;
@@ -263,6 +268,7 @@ public partial class TopBarWindow : Window
             Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
 
         CoreAudio.SpeakerStateChanged += OnSpeakerStateChanged;
+        _notifications.NotificationsChanged += OnNotificationsChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         Left = 0;
@@ -275,6 +281,7 @@ public partial class TopBarWindow : Window
         ApplySettings();
         UpdateForegroundOnly();
         UpdateStatusOnly();
+        UpdateNotificationBadge();
         UpdateClockAndReschedule();
 
         _statusTimer.Start();
@@ -535,6 +542,7 @@ public partial class TopBarWindow : Window
     {
         _isClosing = true;
         CoreAudio.SpeakerStateChanged -= OnSpeakerStateChanged;
+        _notifications.NotificationsChanged -= OnNotificationsChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
 
         if (_fgEventHook != IntPtr.Zero)
@@ -1318,6 +1326,52 @@ public partial class TopBarWindow : Window
     private void PowerPill_Click(object sender, MouseButtonEventArgs e)
     {
         OpenFlyoutForPill(PowerPill, QuickFlyoutMode.Power);
+    }
+
+    private void OnNotificationsChanged()
+    {
+        if (_isClosing) return;
+        Dispatcher.BeginInvoke(UpdateNotificationBadge);
+    }
+
+    private void UpdateNotificationBadge()
+    {
+        if (_isClosing) return;
+
+        int unread = _notifications.UnreadCount;
+        var latest = _notifications.LatestNotification;
+
+        if (_lastUnreadNotifCount != unread)
+        {
+            _lastUnreadNotifCount = unread;
+            if (unread > 0)
+            {
+                NotificationsCountText.Text = unread > 9 ? "9+" : unread.ToString();
+                NotificationsCountBadge.Visibility = Visibility.Visible;
+                NotificationsPill.Padding = new Thickness(7, 0, 6, 0);
+            }
+            else
+            {
+                NotificationsCountBadge.Visibility = Visibility.Collapsed;
+                NotificationsPill.Padding = new Thickness(0);
+            }
+        }
+
+        string tip = unread > 0 && latest != null
+            ? $"{unread} {(unread == 1 ? "notificación nueva" : "notificaciones nuevas")}\n{latest.AppName}: {latest.Title}"
+            : (latest != null ? $"Notificaciones ({latest.AppName}: {latest.Title})" : "Notificaciones (al día)");
+
+        if (_lastNotifTooltip != tip)
+        {
+            _lastNotifTooltip = tip;
+            NotificationsPill.ToolTip = tip;
+        }
+    }
+
+    public void OpenNotificationsFlyout()
+    {
+        if (_isClosing) return;
+        OpenFlyoutForPill(NotificationsPill, QuickFlyoutMode.Notifications);
     }
 
     private void NotificationsPill_Click(object sender, MouseButtonEventArgs e)

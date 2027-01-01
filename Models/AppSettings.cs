@@ -35,6 +35,7 @@ public class AppSettings
     public bool ShowVolume { get; set; } = true;
     public bool ShowPower { get; set; } = true;
     public bool ShowNotifications { get; set; } = true;
+    public bool RedirectToastsToTopBar { get; set; } = true;
 
     // Windows & Tiling / Wallpaper
     public string WindowCornerStyle { get; set; } = "Round"; // Default, Round, RoundSmall, Square

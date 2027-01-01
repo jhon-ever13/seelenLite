@@ -664,68 +664,64 @@
                 </StackPanel>
 
                 <!-- ========================================================= -->
-                <!-- 6. NOTIFICATIONS PANEL                                     -->
+                <!-- 6. NOTIFICATIONS PANEL (Live Windows Notifications)        -->
                 <!-- ========================================================= -->
                 <StackPanel x:Name="PanelNotifications" Visibility="Collapsed">
-                    <Border Style="{StaticResource InnerCard}" Margin="0,0,0,9">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Width="36" Height="36" CornerRadius="11" Background="#2A89DCEB" BorderBrush="#4C89DCEB" BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Center">
-                                <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="#89DCEB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="Centro de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#F4F7FC"/>
-                                <TextBlock Text="Abre las alertas del sistema o gestiona el modo de concentración." FontFamily="Segoe UI" FontSize="11" Foreground="#8F9EBA" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <!-- Empty State -->
+                    <Border x:Name="NotificationsEmptyState" Style="{StaticResource InnerCard}" Visibility="Collapsed" Padding="14,18" Margin="0,0,0,9">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="22" Foreground="#5A89DCEB" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                            <TextBlock Text="Todo al día" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#D4DDF0" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Las notificaciones nuevas aparecerán aquí arriba." FontFamily="Segoe UI" FontSize="11" Foreground="#7E8DA9" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Scrollable Live Notification Cards -->
+                    <ScrollViewer x:Name="NotificationsScroll" MaxHeight="290" VerticalScrollBarVisibility="Auto" Margin="0,0,0,9">
+                        <StackPanel x:Name="NotificationsListPanel"/>
+                    </ScrollViewer>
+
+                    <!-- Compact Footer Controls -->
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="ClearNotificationsBtn" Grid.Column="0" Style="{StaticResource FooterActionBtn}" Padding="6,0" MouseLeftButtonUp="ClearNotifications_Click" ToolTip="Limpiar todas las notificaciones mostradas">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#F38BA8" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="Limpiar todo" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F1F5FA" VerticalAlignment="Center"/>
                             </StackPanel>
-                        </Grid>
-                    </Border>
+                        </Border>
 
-                    <!-- Win+N Primary Action -->
-                    <Border Style="{StaticResource PrimaryActionRow}" MouseLeftButtonUp="OpenNotificationCenter_Click" ToolTip="Abrir el Centro de notificaciones nativo de Windows">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xEA8F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#89DCEB" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                            <TextBlock Grid.Column="1" Text="Abrir Centro de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#F4F7FC" VerticalAlignment="Center"/>
-                            <Border Grid.Column="2" Background="#480E1420" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="6" Padding="6,2">
-                                <TextBlock Text="Win+N" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="10" Foreground="#B9ECFA"/>
-                            </Border>
-                        </Grid>
-                    </Border>
+                        <Border Grid.Column="2" Style="{StaticResource FooterActionBtn}" Padding="6,0" MouseLeftButtonUp="OpenFocusSettings_Click" ToolTip="Configurar No molestar / Concentración">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#CBA6F7" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="No molestar" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F1F5FA" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
 
-                    <!-- Do Not Disturb / Focus -->
-                    <Border Style="{StaticResource SelectableRow}" MouseLeftButtonUp="OpenFocusSettings_Click" ToolTip="Configurar No molestar y Concentración">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#CBA6F7" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                            <TextBlock Grid.Column="1" Text="No molestar / Concentración" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
-                        </Grid>
-                    </Border>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
 
-                    <!-- Notification Settings -->
-                    <Border Style="{StaticResource SelectableRow}" Margin="0" MouseLeftButtonUp="OpenNotificationSettings_Click" ToolTip="Abrir configuración de notificaciones de Windows">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13.5" Foreground="#B8C5DF" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                            <TextBlock Grid.Column="1" Text="Ajustes de notificaciones" FontFamily="Segoe UI Semibold" FontSize="12" Foreground="#ECF1FA" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#8898B5" VerticalAlignment="Center"/>
-                        </Grid>
-                    </Border>
+                        <Border Grid.Column="0" Style="{StaticResource FooterActionBtn}" Padding="8,0" MouseLeftButtonUp="OpenNotificationSettings_Click" ToolTip="Configuración de notificaciones de Windows">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#B8C5DF" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="Ajustes de notificaciones" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#E4EBF7" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{StaticResource FooterActionBtn}" Padding="10,0" MouseLeftButtonUp="OpenNotificationCenter_Click" ToolTip="Abrir panel nativo de Windows (Win+N)">
+                            <TextBlock Text="Win+N" FontFamily="Cascadia Mono, Consolas, Segoe UI Semibold" FontSize="10.5" Foreground="#89DCEB" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
                 </StackPanel>
             </StackPanel>
         </Grid>

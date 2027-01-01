@@ -825,6 +825,13 @@
                                     <CheckBox x:Name="ModNotifCheck" Content="Notificaciones" Checked="AnySettingChanged" Unchecked="AnySettingChanged"/>
                                 </UniformGrid>
                             </Border>
+
+                            <Border Style="{StaticResource SubGroupCard}" Margin="0,12,0,0">
+                                <CheckBox x:Name="RedirectToastsCheck"
+                                          Content="Mostrar avisos de notificación arriba (estilo macOS, ocultando el aviso inferior)"
+                                          Checked="AnySettingChanged"
+                                          Unchecked="AnySettingChanged"/>
+                            </Border>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>

@@ -814,6 +814,73 @@ public static class Win32
             ApplyTaskbarWindowVisibility(tray, false);
     }
 
+    /// <summary>
+    /// Hides ONLY native Windows bottom-right toast banner popups (ShellExperienceHost / ShellHost
+    /// "Nueva notificación" / "New notification" CoreWindow) so notifications appear solely in
+    /// SeelenLite's top-right notification area without ever touching Notification Center (Win+N) or Start.
+    /// </summary>
+    public static bool SuppressBottomRightWindowsToast()
+    {
+        bool suppressed = false;
+        RECT scr = GetPrimaryScreenRect();
+        int scrRight = scr.Right;
+        int scrBottom = scr.Bottom;
+
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+
+            // Fast class check before process/title inspection
+            if (!IsClassNameEqual(hwnd, "Windows.UI.Core.CoreWindow"))
+                return true;
+
+            if (!GetWindowRect(hwnd, out RECT r))
+                return true;
+
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+
+            // Strictly match toast banner dimensions in the bottom-right corner (never full-height Action Center)
+            if (w < 240 || w > 560 || h < 50 || h > 560)
+                return true;
+            if (r.Right < scrRight - 100 || r.Bottom < scrBottom - 220)
+                return true;
+
+            string title = GetWindowTitle(hwnd);
+            if (string.IsNullOrEmpty(title))
+                return true;
+
+            // Exclude Action Center / Quick Settings / Start explicitly
+            if (title.Contains("centro", StringComparison.OrdinalIgnoreCase) ||
+                title.Contains("center", StringComparison.OrdinalIgnoreCase) ||
+                title.Contains("rápida", StringComparison.OrdinalIgnoreCase) ||
+                title.Contains("quick", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (!title.Contains("notific", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            string exe = GetProcessExecutablePath(pid);
+            if (!exe.EndsWith("ShellExperienceHost.exe", StringComparison.OrdinalIgnoreCase) &&
+                !exe.EndsWith("ShellHost.exe", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            ShowWindow(hwnd, SW_HIDE);
+            suppressed = true;
+            return true;
+        }, IntPtr.Zero);
+
+        return suppressed;
+    }
+
+    private static unsafe bool IsClassNameEqual(IntPtr hwnd, string expected)
+    {
+        char* buffer = stackalloc char[128];
+        int copied = GetClassNameUnsafe(hwnd, buffer, 128);
+        return copied == expected.Length && new ReadOnlySpan<char>(buffer, copied).Equals(expected.AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
     // --- Monitor Brightness (DDC/CI via dxva2.dll) ---
     [DllImport("user32.dll")]
     public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);

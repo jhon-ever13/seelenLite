@@ -160,6 +160,7 @@ public partial class SettingsWindow : Window
             ModVolumeCheck.IsChecked = _settings.ShowVolume;
             ModPowerCheck.IsChecked = _settings.ShowPower;
             ModNotifCheck.IsChecked = _settings.ShowNotifications;
+            RedirectToastsCheck.IsChecked = _settings.RedirectToastsToTopBar;
 
             SelectComboByTag(CornerStyleCombo, _settings.WindowCornerStyle);
             ActiveBorderCheck.IsChecked = _settings.EnableActiveWindowBorder;
@@ -237,6 +238,7 @@ public partial class SettingsWindow : Window
         _settings.ShowVolume = ModVolumeCheck.IsChecked == true;
         _settings.ShowPower = ModPowerCheck.IsChecked == true;
         _settings.ShowNotifications = ModNotifCheck.IsChecked == true;
+        _settings.RedirectToastsToTopBar = RedirectToastsCheck.IsChecked == true;
 
         if (CornerStyleCombo.SelectedItem is ComboBoxItem cornerItem && cornerItem.Tag is string cornerTag)
             _settings.WindowCornerStyle = cornerTag;

@@ -18,9 +18,11 @@ public partial class App : Application
     private WindowTrackerService _tracker = null!;
     private SystemStatusService _statusService = null!;
     private WindowManagerService _windowManager = null!;
+    private NotificationService _notifications = null!;
 
     private TopBarWindow? _topBar;
     private DockWindow? _dock;
+    private NotificationBannerWindow? _notificationBanner;
     private CalendarPopupWindow? _calendarPopup;
     private ControlCenterWindow? _controlCenter;
     private QuickFlyoutWindow? _quickFlyout;
@@ -74,6 +76,8 @@ public partial class App : Application
             _tracker = new WindowTrackerService();
             _statusService = new SystemStatusService();
             _windowManager = new WindowManagerService();
+            _notifications = new NotificationService(_settings);
+            _notifications.NewNotificationArrived += OnNewNotificationArrived;
 
             _originalTaskbarState = Win32.GetTaskbarState();
 
@@ -84,6 +88,7 @@ public partial class App : Application
                 _tracker,
                 _statusService,
                 _windowManager,
+                _notifications,
                 ToggleCalendar,
                 ToggleControlCenter,
                 ToggleQuickFlyout,
@@ -267,8 +272,28 @@ public partial class App : Application
         }
     }
 
+    private void OnNewNotificationArrived(AppNotificationItem item)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_settings.RedirectToastsToTopBar || !_settings.ShowNotifications)
+                return;
+
+            // If Notifications flyout is already open, refresh it silently instead of popping a banner over it
+            if (_quickFlyout?.IsVisible == true && _quickFlyout.IsShowingNotifications)
+            {
+                _quickFlyout.RefreshNotificationsIfVisible();
+                return;
+            }
+
+            _notificationBanner ??= new NotificationBannerWindow(() => _topBar?.OpenNotificationsFlyout());
+            _notificationBanner.ShowBanner(item);
+        });
+    }
+
     private void ToggleCalendar(double anchorCenterX)
     {
+        _notificationBanner?.DismissImmediate();
         if (_controlCenter?.IsVisible == true)
             _controlCenter.Hide();
         if (_quickFlyout?.IsVisible == true)
@@ -294,6 +319,7 @@ public partial class App : Application
 
     private void ToggleControlCenter()
     {
+        _notificationBanner?.DismissImmediate();
         if (_calendarPopup?.IsVisible == true)
             _calendarPopup.Hide();
         if (_quickFlyout?.IsVisible == true)
@@ -319,6 +345,7 @@ public partial class App : Application
 
     private void ToggleQuickFlyout(QuickFlyoutMode mode, double anchorCenterX, IntPtr targetForegroundHwnd)
     {
+        _notificationBanner?.DismissImmediate();
         if (_calendarPopup?.IsVisible == true)
             _calendarPopup.Hide();
         if (_controlCenter?.IsVisible == true)
@@ -326,7 +353,7 @@ public partial class App : Application
 
         if (_quickFlyout == null)
         {
-            var win = new QuickFlyoutWindow(_statusService);
+            var win = new QuickFlyoutWindow(_statusService, _notifications);
             win.PopupHidden += OnAnyPopupHidden;
             win.Closed += (_, _) =>
             {
@@ -411,8 +438,15 @@ public partial class App : Application
         }
 
         _settingsWindow?.Close();
+        _notificationBanner?.Close();
+        _notificationBanner = null;
         _dock?.Close();
         _topBar?.Close();
+        if (_notifications != null)
+        {
+            _notifications.NewNotificationArrived -= OnNewNotificationArrived;
+            _notifications.Dispose();
+        }
         CoreAudio.Dispose();
 
         _singleInstanceMutex?.ReleaseMutex();

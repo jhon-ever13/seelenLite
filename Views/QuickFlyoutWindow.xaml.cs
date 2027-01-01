@@ -76,6 +76,7 @@ public partial class QuickFlyoutWindow : Window
 
     public event Action? PopupHidden;
 
+    private readonly NotificationService? _notifications;
     private QuickFlyoutMode _activeMode = QuickFlyoutMode.Volume;
     private QuickFlyoutMode? _lastClosedMode;
     private DateTime _lastClosedAt = DateTime.MinValue;
@@ -85,9 +86,12 @@ public partial class QuickFlyoutWindow : Window
     private bool _isClosing;
     private bool _isProgrammaticHide;
 
-    public QuickFlyoutWindow(SystemStatusService statusService)
+    public bool IsShowingNotifications => IsVisible && _activeMode == QuickFlyoutMode.Notifications;
+
+    public QuickFlyoutWindow(SystemStatusService statusService, NotificationService? notifications = null)
     {
         InitializeComponent();
+        _notifications = notifications;
         _ = statusService;
 
         Loaded += OnLoaded;
@@ -199,6 +203,7 @@ public partial class QuickFlyoutWindow : Window
         KeyboardListPanel.Children.Clear();
         BluetoothListPanel.Children.Clear();
         PowerPlansPanel.Children.Clear();
+        NotificationsListPanel.Children.Clear();
     }
 
     public void ToggleFlyout(QuickFlyoutMode mode, double anchorCenterX)
@@ -1021,12 +1026,151 @@ public partial class QuickFlyoutWindow : Window
     }
 
     // =========================================================================
-    // 6. NOTIFICATIONS
+    // 6. NOTIFICATIONS (Live Windows Notifications)
     // =========================================================================
+
+    public void RefreshNotificationsIfVisible()
+    {
+        if (IsShowingNotifications)
+            PopulateNotifications();
+    }
 
     private void PopulateNotifications()
     {
-        SetHeader("\uEA8F", "Notificaciones", CyanFg, CyanBadgeBg, CyanBadgeBorder, "Windows", CyanBadgeBg, CyanBadgeBorder, CyanFg);
+        NotificationsListPanel.Children.Clear();
+        var items = _notifications?.GetNotifications(forceRefresh: true) ?? new List<AppNotificationItem>();
+        _notifications?.MarkAllAsRead();
+
+        if (items.Count == 0)
+        {
+            SetHeader("\uEA8F", "Notificaciones", CyanFg, CyanBadgeBg, CyanBadgeBorder, "Al día", GreenPillBg, GreenPillBorder, GreenFg);
+            NotificationsScroll.Visibility = Visibility.Collapsed;
+            NotificationsEmptyState.Visibility = Visibility.Visible;
+            ClearNotificationsBtn.Opacity = 0.45;
+            return;
+        }
+
+        string countLabel = items.Count == 1 ? "1 aviso" : $"{items.Count} avisos";
+        SetHeader("\uEA8F", "Notificaciones", CyanFg, CyanBadgeBg, CyanBadgeBorder, countLabel, CyanBadgeBg, CyanBadgeBorder, CyanFg);
+        NotificationsEmptyState.Visibility = Visibility.Collapsed;
+        NotificationsScroll.Visibility = Visibility.Visible;
+        ClearNotificationsBtn.Opacity = 1.0;
+
+        var rowStyle = (Style)FindResource("SelectableRow");
+        int maxDisplay = Math.Min(items.Count, 15);
+
+        for (int i = 0; i < maxDisplay; i++)
+        {
+            var item = items[i];
+            var outerStack = new StackPanel();
+
+            // Top meta line: AppName · RelativeTime + Dismiss X button
+            var topGrid = new Grid();
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var metaPanel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            metaPanel.Children.Add(new TextBlock
+            {
+                Text = item.AppName,
+                FontFamily = UiSemiboldFont,
+                FontSize = 10.5,
+                Foreground = CyanFg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            metaPanel.Children.Add(new TextBlock
+            {
+                Text = " · " + NotificationService.FormatRelativeTime(item.ArrivalTime),
+                FontFamily = UiFont,
+                FontSize = 10,
+                Foreground = MutedTextFg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(metaPanel, 0);
+            topGrid.Children.Add(metaPanel);
+
+            var dismissBtn = new Border
+            {
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(10),
+                Background = NeutralPillBg,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Descartar notificación",
+                Child = new TextBlock
+                {
+                    Text = "\uE711",
+                    FontFamily = IconFont,
+                    FontSize = 8.5,
+                    Foreground = SecondaryTextFg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            long capturedId = item.Id;
+            dismissBtn.MouseLeftButtonUp += (_, args) =>
+            {
+                args.Handled = true;
+                _notifications?.DismissNotification(capturedId);
+                PopulateNotifications();
+            };
+            Grid.SetColumn(dismissBtn, 1);
+            topGrid.Children.Add(dismissBtn);
+
+            outerStack.Children.Add(topGrid);
+
+            outerStack.Children.Add(new TextBlock
+            {
+                Text = item.Title,
+                FontFamily = UiSemiboldFont,
+                FontSize = 12,
+                Foreground = PrimaryTextFg,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+
+            if (!string.IsNullOrWhiteSpace(item.Body))
+            {
+                outerStack.Children.Add(new TextBlock
+                {
+                    Text = item.Body,
+                    FontFamily = UiFont,
+                    FontSize = 11,
+                    Foreground = SecondaryTextFg,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxHeight = 32,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+
+            var card = new Border
+            {
+                Style = rowStyle,
+                Padding = new Thickness(10, 8, 10, 8),
+                Child = outerStack
+            };
+            if (i == maxDisplay - 1)
+                card.Margin = new Thickness(0);
+
+            var capturedItem = item;
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                HideFlyout();
+                if (!string.IsNullOrWhiteSpace(capturedItem.LaunchUri))
+                    Win32.LaunchUri(capturedItem.LaunchUri);
+                else
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, () => Win32.SendWinKeyCombo(Win32.VK_N));
+            };
+
+            NotificationsListPanel.Children.Add(card);
+        }
+    }
+
+    private void ClearNotifications_Click(object sender, MouseButtonEventArgs e)
+    {
+        _notifications?.ClearAll();
+        PopulateNotifications();
     }
 
     private void OpenNotificationCenter_Click(object sender, MouseButtonEventArgs e)

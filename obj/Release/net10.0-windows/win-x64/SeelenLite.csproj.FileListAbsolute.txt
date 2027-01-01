@@ -26,3 +26,5 @@ D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.dll
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\refint\SeelenLite.dll
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\SeelenLite.genruntimeconfig.cache
 D:\Seelen jh\obj\Release\net10.0-windows\win-x64\ref\SeelenLite.dll
+D:\Seelen jh\obj\Release\net10.0-windows\win-x64\Views\NotificationBannerWindow.baml
+D:\Seelen jh\obj\Release\net10.0-windows\win-x64\Views\NotificationBannerWindow.g.cs
